@@ -3,6 +3,11 @@
 Each version is a tag of this repo. The compiled files of a version are in `dist/` at its tag, and attached to its
 GitHub release.
 
+## 0.3.1 (2026-12-07)
+
+- The SDK's console logs, warnings and error messages, and the type descriptions in `index.d.ts`, are now in
+  English. No change in behaviour.
+
 ## 0.3.0 (2026-12-03)
 
 - Session replay is uploaded to Werci in segments of about 5 seconds and played in the dashboard on the session's

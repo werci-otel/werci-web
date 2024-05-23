@@ -1,6 +1,6 @@
 {
   "name": "werci-web",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Werci Web SDK: errors, session replay, Web Vitals and traces from real users, built on OpenTelemetry. Compiled distribution.",
   "author": "Werci Team",
   "license": "Apache-2.0",
