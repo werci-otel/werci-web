@@ -1,0 +1,57 @@
+{
+  "name": "werci-web",
+  "version": "0.3.0",
+  "description": "Werci Web SDK: errors, session replay, Web Vitals and traces from real users, built on OpenTelemetry. Compiled distribution.",
+  "author": "Werci Team",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "unpkg": "./dist/werci.min.js",
+  "jsdelivr": "./dist/werci.min.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs"
+    },
+    "./werci.min.js": "./dist/werci.min.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/werci-otel/werci-web.git"
+  },
+  "homepage": "https://github.com/werci-otel/werci-web#readme",
+  "keywords": [
+    "telemetry",
+    "opentelemetry",
+    "observability",
+    "rum",
+    "web-vitals",
+    "crash-reporting",
+    "werci"
+  ],
+  "dependencies": {
+    "@opentelemetry/api": "^1.9.1",
+    "@opentelemetry/api-logs": "^0.223.0",
+    "@opentelemetry/browser-instrumentation": "^0.9.0",
+    "@opentelemetry/browser-sdk": "^0.6.0",
+    "@opentelemetry/exporter-logs-otlp-proto": "^0.223.1",
+    "@opentelemetry/exporter-metrics-otlp-http": "^0.223.2",
+    "@opentelemetry/exporter-metrics-otlp-proto": "^0.223.2",
+    "@opentelemetry/exporter-trace-otlp-proto": "^0.223.1",
+    "@opentelemetry/resources": "^2.12.1",
+    "@opentelemetry/sdk-logs": "^0.223.1",
+    "@opentelemetry/sdk-metrics": "^2.12.1",
+    "@opentelemetry/sdk-trace": "^2.12.1",
+    "@opentelemetry/semantic-conventions": "^1.45.0",
+    "@rrweb/rrweb-plugin-console-record": "2.2.2",
+    "@rrweb/rrweb-plugin-network-record": "2.2.2",
+    "fflate": "^0.8.3",
+    "rrweb": "^2.2.2"
+  }
+}

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Werci Web SDK: script tag example</title>
+  <script src="https://cdn.jsdelivr.net/gh/werci-otel/werci-web@0.3.0/dist/werci.min.js"></script>
+  <script>
+    window.Werci.init({
+      apiKey: 'werci_pub_YOUR_PROJECT_KEY',  // the project's ingest key, from the dashboard
+      serviceName: 'werci-example',
+      environment: 'development',
+      debug: true,
+    });
+  </script>
+</head>
+<body>
+  <h1>Werci Web SDK</h1>
+  <p>Open the console, then press a button. The error and the request show up in the dashboard within a minute.</p>
+  <button onclick="setTimeout(() => { throw new Error('Werci test error') })">Throw an error</button>
+  <button onclick="fetch('https://httpbin.org/status/500')">Send a failing request</button>
+  <button onclick="window.Werci.captureException(new Error('Handled test error'), { source: 'example' })">Report a handled error</button>
+</body>
+</html>
