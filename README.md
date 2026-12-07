@@ -5,7 +5,7 @@ to the Werci dashboard, built on OpenTelemetry. This repo distributes it as comp
 CommonJS with TypeScript types) and a single file for a `<script>` tag.
 
 - Modern browsers (ES2020); works with React, Next.js, Vue, Angular, Svelte and plain HTML
-- Latest version: **0.3.0** (each version is a tag of this repo)
+- Latest version: **0.3.1** (each version is a tag of this repo)
 
 | What it captures | How |
 |---|---|
@@ -34,7 +34,7 @@ CommonJS with TypeScript types) and a single file for a `<script>` tag.
 Install a version tag of this repo:
 
 ```bash
-npm install github:werci-otel/werci-web#0.3.0
+npm install github:werci-otel/werci-web#0.3.1
 ```
 
 The package name stays `werci-web`, so imports are the same as for the npm registry package.
@@ -45,12 +45,12 @@ For static sites, WordPress or any page without a bundler, load the standalone f
 repo's tags:
 
 ```html
-<script src="https://cdn.jsdelivr.net/gh/werci-otel/werci-web@0.3.0/dist/werci.min.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/werci-otel/werci-web@0.3.1/dist/werci.min.js"></script>
 ```
 
 It defines `window.Werci`. You can also download `dist/werci.min.js` from the release and host it yourself.
 
-**Updating:** change the tag (`#0.3.0` or `@0.3.0`) to the new version and reinstall. See [CHANGELOG.md](CHANGELOG.md).
+**Updating:** change the tag (`#0.3.1` or `@0.3.1`) to the new version and reinstall. See [CHANGELOG.md](CHANGELOG.md).
 
 ## 2. Start the SDK
 
@@ -74,7 +74,7 @@ Werci.init({
 With a `<script>` tag:
 
 ```html
-<script src="https://cdn.jsdelivr.net/gh/werci-otel/werci-web@0.3.0/dist/werci.min.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/werci-otel/werci-web@0.3.1/dist/werci.min.js"></script>
 <script>
   window.Werci.init({
     apiKey: 'werci_pub_YOUR_PROJECT_KEY',

@@ -26,15 +26,15 @@ interface ReplayEvent {
 }
 
 /**
- * Cắt event rrweb thành segment để gửi lên POST /v1/replays.
+ * Cuts rrweb events into segments sent to POST /v1/replays.
  *
- * - Một window = một đoạn ghi liên tục, bắt đầu bằng ảnh chụp toàn trang (Meta + FullSnapshot).
- *   `window_id` sinh ngẫu nhiên, `seq` đếm từ 0 trong window.
- * - `session_id` được gắn vào window ngay lúc mở, và mỗi segment mang theo bản sao của nó:
- *   segment gửi lại sau khi session đã đổi vẫn thuộc đúng session cũ.
- * - Segment 0 của mỗi window phải bắt đầu bằng Meta: event tới trước ảnh chụp bị bỏ.
- * - seq gần 2000 thì manager mở window mới (BE: không dừng ghi), kèm ảnh chụp mới.
- * - Một segment không kéo dài quá 30 phút (BE: last_ts ≤ first_ts + 1 giờ, ví dụ khi máy ngủ).
+ * - A window = one continuous recording, starting with a full snapshot (Meta + FullSnapshot).
+ *   `window_id` is random, `seq` counts from 0 within the window.
+ * - `session_id` is attached to the window when it opens, and every segment carries a copy:
+ *   a segment resent after the session changed still belongs to the old session.
+ * - Segment 0 of every window must start with Meta: events before the snapshot are dropped.
+ * - Near seq 2000 the manager opens a new window (backend rule: do not stop recording), with a new snapshot.
+ * - A segment spans at most 30 minutes (backend rule: last_ts ≤ first_ts + 1 hour, e.g. after the device sleeps).
  */
 
 interface ReplaySegment {
@@ -52,18 +52,18 @@ type ReplayEventRedactor = <E extends {
 }>(event: E) => E;
 
 /**
- * Quyết định chế độ session replay MỘT LẦN cho mỗi session, không phải mỗi lần tải trang.
+ * Decides the session replay mode ONCE per session, not on every page load.
  *
- * Trước đây SDK tung xúc xắc mỗi lần tải trang: một phiên 10 trang với tỷ lệ 10% có khoảng 65%
- * khả năng "trúng" ở ít nhất một trang, và replay của phiên bị đứt đoạn giữa các trang.
- * Giờ quyết định được lưu trong localStorage theo session.id, nên mọi trang và mọi tab của
- * cùng một session dùng chung một quyết định.
+ * The SDK used to roll the dice on every page load: a 10-page session at a 10% rate had about a 65%
+ * chance of being "picked" on at least one page, and its replay was broken between pages.
+ * Now the decision is stored in localStorage by session.id, so every page and every tab of
+ * the same session share one decision.
  *
- * Ba chế độ:
- *  - continuous: ghi và gửi từ đầu phiên. Tỷ lệ `sampleRate`.
- *  - buffer: phiên không trúng `sampleRate`, chỉ khi `errorOnly` = true. Giữ 1-2 phút gần nhất,
- *    có lỗi thì gửi và nâng lên continuous đến hết phiên. Tỷ lệ `errorSampleRate` của phần này.
- *  - off: không ghi gì. Không tốn chi phí nào cho trang.
+ * Three modes:
+ *  - continuous: recorded and sent from the session's start. Rate: `sampleRate`.
+ *  - buffer: sessions not picked by `sampleRate`, only when `errorOnly` = true. Keeps the last 1-2 minutes;
+ *    on an error it is sent and the session turns continuous to its end. Rate: `errorSampleRate` of these.
+ *  - off: nothing recorded, at no cost to the page.
  */
 type ReplayMode = 'continuous' | 'buffer' | 'off';
 
@@ -78,25 +78,25 @@ interface SchedulerDeps {
 
 type ReplayConsoleLevel = 'log' | 'info' | 'warn' | 'error' | 'debug' | 'trace' | 'assert';
 interface ReplayConsoleOptions {
-    /** Bật plugin ghi console vào timeline replay (mặc định: false) */
+    /** Record the console into the replay timeline (default: false) */
     enabled?: boolean;
-    /** Các mức log được ghi (mặc định: tất cả các mức phổ biến) */
+    /** Console levels recorded (default: all common levels) */
     levels?: ReplayConsoleLevel[];
-    /** Giới hạn độ dài chuỗi serialized của mỗi đối số (mặc định: 2000 ký tự) */
+    /** Max serialized length of each argument (default: 2000 characters) */
     maxArgumentLength?: number;
 }
 interface ReplayNetworkOptions {
-    /** Bật plugin ghi network (fetch/XHR) vào timeline replay (mặc định: false) */
+    /** Record network requests (fetch/XHR) into the replay timeline (default: false) */
     enabled?: boolean;
-    /** Giữ lại request body (mặc định: false — tránh lộ token/mật khẩu) */
+    /** Keep request bodies (default: false, as they may hold tokens or passwords) */
     recordRequestBody?: boolean;
-    /** Giữ lại response body (mặc định: false — payload lớn, có thể chứa PII) */
+    /** Keep response bodies (default: false, large and may hold personal data) */
     recordResponseBody?: boolean;
-    /** Header bị che giá trị khi ghi lại (mặc định: authorization, cookie, set-cookie, x-api-key) */
+    /** Headers whose values are masked (default: authorization, cookie, set-cookie, x-api-key) */
     maskedHeaders?: string[];
-    /** URL không ghi lại (mặc định: rỗng) */
+    /** URLs not recorded (default: none) */
     ignoreUrls?: (string | RegExp)[];
-    /** Chỉ ghi các request khớp pattern này (nếu khai báo, ưu tiên hơn ignoreUrls) */
+    /** Only record requests matching these patterns (when set, takes precedence over ignoreUrls) */
     allowUrls?: (string | RegExp)[];
 }
 interface SessionReplayOptions {
@@ -110,32 +110,32 @@ interface SessionReplayOptions {
     console?: ReplayConsoleOptions;
     network?: ReplayNetworkOptions;
     onBufferFlush?: (events: any[]) => void;
-    /** Một lần chụp toàn trang lâu hơn mức này (ms) thì tắt replay trên trang (mặc định: 50). */
+    /** A full snapshot slower than this (ms) turns replay off on the page (default: 50). */
     snapshotBudgetMs?: number;
-    /** Chỉ dùng cho test: thay đồng hồ, timer và requestIdleCallback. */
+    /** Tests only: replaces the clock, timers and requestIdleCallback. */
     schedulerDeps?: SchedulerDeps;
-    /** Chỉ dùng cho test: thay nơi lưu quyết định lấy mẫu (mặc định localStorage). */
+    /** Tests only: replaces where the sampling decision is stored (default: localStorage). */
     samplingStorage?: Pick<Storage, 'getItem' | 'setItem'> | null;
-    /** Chỉ dùng cho test: thay Math.random khi quyết định lấy mẫu. */
+    /** Tests only: replaces Math.random in the sampling decision. */
     random?: () => number;
     /**
-     * Gửi segment lên POST /v1/replays. Không khai báo: replay chỉ giữ trong RAM (có trần) để xuất file.
+     * Send segments to POST /v1/replays. When not set, the replay stays in memory (capped) for export only.
      */
     upload?: {
         url: string;
         ingestKey: string;
     } | null;
-    /** Cắt segment sau mỗi khoảng này (ms, mặc định: 5000). */
+    /** Cut a segment after this long (ms, default: 5000). */
     segmentIntervalMs?: number;
-    /** Chỉ dùng cho test: thay transport gửi segment. */
+    /** Tests only: replaces the segment transport. */
     transport?: ReplayUploader;
     /**
-     * Che dữ liệu nhạy cảm trong event console/network/Meta trước khi lưu hay gửi.
-     * Mặc định: luật PII + luật bí mật (createReplayRedactor()).
+     * Masks sensitive data in console, network and Meta events before they are kept or sent.
+     * Default: the PII rules plus the secret rules (createReplayRedactor()).
      */
     redactEvent?: ReplayEventRedactor;
 }
-/** Phần của ReplayTransport mà manager dùng. */
+/** The part of ReplayTransport the manager uses. */
 interface ReplayUploader {
     enqueue(segment: ReplaySegment): unknown;
     flushOnUnload(last: ReplaySegment | null): void;
@@ -144,94 +144,94 @@ declare class SessionReplayManager {
     private isRecording;
     private stopRecordingFn;
     private options;
-    /** Chế độ continuous khi không có upload: event giữ trong RAM (có trần). */
+    /** Continuous mode without upload: events kept in memory (capped). */
     private events;
-    /** Chế độ continuous có upload: cắt event thành segment. */
+    /** Continuous mode with upload: events cut into segments. */
     private readonly segmenter;
     private readonly transport;
     private readonly redactEvent;
     private segmentTimer;
     private unloadListenersAdded;
-    /** Chế độ buffer: 2 checkout gần nhất. */
+    /** Buffer mode: the last 2 checkouts. */
     private buffer;
     private scheduler;
     private readonly schedulerDeps;
-    /** Đã xin chụp ảnh mới vì bộ đệm đầy, chờ ảnh đó tới. */
+    /** A new snapshot was requested because the buffer is full; waiting for it. */
     private capacitySnapshotRequested;
-    /** Lý do replay bị tắt hẳn trên trang này (trang quá nặng, key bị từ chối...): không bật lại. */
+    /** Why replay was turned off for good on this page (page too heavy, key rejected...): it does not come back. */
     private disabledReason;
-    /** Lúc rrweb phát Meta, tức lúc bắt đầu chụp toàn trang (null: không có lần chụp nào đang dở). */
+    /** When rrweb emitted Meta, i.e. when a full snapshot started (null: no snapshot in progress). */
     private snapshotStartedAt;
-    /** Đã hẹn dừng rrweb ở tick sau: bỏ qua mọi event tới trong lúc chờ. */
+    /** rrweb is due to stop on the next tick: ignore every event until then. */
     private haltScheduled;
-    /** Người dùng gọi stopReplay(): session đổi cũng không tự bật lại. */
+    /** The app called stopReplay(): a new session does not turn it back on. */
     private stoppedByUser;
     private readonly sampling;
-    /** Chế độ của session hiện tại, quyết định một lần cho mỗi session. */
+    /** The current session's mode, decided once per session. */
     private mode;
     private sessionId;
     constructor(options?: SessionReplayOptions);
-    /** Chế độ hiện tại: continuous (ghi liên tục), buffer (giữ để gửi khi lỗi) hoặc off. */
+    /** Current mode: continuous (recording), buffer (kept to send on an error) or off. */
     getMode(): ReplayMode;
     /**
-     * Tạo danh sách plugin rrweb theo cấu hình.
-     * Mỗi plugin được bọc trong safeExecute riêng: nếu một plugin lỗi thì
-     * việc ghi hình DOM cơ bản vẫn tiếp tục.
+     * Build the rrweb plugins from the config.
+     * Each plugin is wrapped in its own safeExecute: if one fails,
+     * the DOM recording itself carries on.
      */
     private buildPlugins;
     /**
-     * Bắt đầu ghi hình phiên người dùng bằng rrweb.
-     * @param sessionId session hiện tại: chế độ ghi được quyết định một lần cho mỗi session.
-     *   Bỏ trống: giữ session đã biết (dùng khi gọi lại startReplay()).
+     * Start recording the user's session with rrweb.
+     * @param sessionId the current session: the recording mode is decided once per session.
+     *   When omitted, keeps the known session (used when startReplay() is called again).
      */
     start(sessionId?: string | null): void;
     /**
-     * Tạo lại bộ lên lịch chụp theo chế độ hiện tại.
-     * buffer: chụp lại mỗi bufferDurationMs để bộ đệm luôn phát lại được.
-     * continuous: không chụp định kỳ, chỉ chụp khi được yêu cầu (session đổi).
+     * Recreate the snapshot scheduler for the current mode.
+     * buffer: a new snapshot every bufferDurationMs, so the buffer can always be played back.
+     * continuous: no periodic snapshots, only on request (a new session).
      */
     private restartScheduler;
     /**
-     * Bắt đầu ghi liên tục: mở window mới cho session hiện tại.
-     * Không có session id hợp lệ thì không gửi được (session_id là liên kết duy nhất với phiên).
+     * Start continuous recording: open a new window for the current session.
+     * Without a valid session id nothing can be sent (session_id is the only link to the session).
      */
     private beginContinuous;
-    /** Cắt segment định kỳ, chỉ ở chế độ continuous có upload. */
+    /** Cut segments periodically, only in continuous mode with upload. */
     private restartSegmentTimer;
-    /** Thêm event vào segment đang chờ, cắt khi segment đủ lớn hoặc kéo dài quá lâu. */
+    /** Add an event to the pending segment; cut it when it is large or long enough. */
     private addToSegment;
-    /** Cắt phần đang chờ thành segment và gửi. Không có gì thì không gửi. */
+    /** Cut the pending events into a segment and send it. Nothing pending, nothing sent. */
     private flushSegment;
-    /** Tab bị ẩn: gửi ngay phần đang chờ. Trang đóng: gửi phần còn lại bằng beacon. */
+    /** Tab hidden: send what is pending now. Page closing: send the rest with a beacon. */
     private addUnloadListeners;
     /**
-     * Session đổi ngay trong tab đang mở: event cũ thuộc session trước, không được lẫn sang session mới.
-     * Xoá dữ liệu đang giữ, quyết định chế độ cho session mới, rồi chụp toàn trang mới lúc rảnh.
+     * The session changed in the open tab: old events belong to the previous session and must not mix into the new one.
+     * Clear what is kept, decide the new session's mode, then take a new full snapshot when idle.
      */
     handleSessionChange(newSessionId: string | null): void;
-    /** Một lần chụp toàn trang quá lâu: tắt replay để không làm trang khựng thêm lần nào nữa. */
+    /** A full snapshot took too long: turn replay off so the page never stutters again. */
     private disableForHeavyPage;
     /**
-     * Tắt replay khi đang ở giữa một lần chụp của rrweb (gọi từ emit).
-     * Bỏ ngay dữ liệu đang giữ và không gửi gì nữa (ảnh chụp quá nặng không đáng gửi), nhưng dừng
-     * rrweb ở tick sau: nếu dừng ngay trong lần chụp đầu, rrweb gắn bộ theo dõi DOM SAU khi hàm
-     * dừng đã chạy, và bộ theo dõi đó không bao giờ được gỡ.
+     * Turn replay off in the middle of an rrweb snapshot (called from emit).
+     * Drop what is kept at once and send nothing more (a too-heavy snapshot is not worth sending), but stop
+     * rrweb on the next tick: stopped inside the first snapshot, rrweb attaches its DOM observer AFTER the stop
+     * function ran, and that observer is never removed.
      */
     private disableSoon;
     /**
-     * Đo thời gian chụp toàn trang: rrweb phát Meta, chụp DOM, rồi phát FullSnapshot, liền một mạch.
-     * Áp dụng cho mọi lần chụp: lần đầu (kể cả khi rrweb chờ trang tải xong mới chụp) và chụp lại.
-     * Trả về false khi lần chụp vượt ngân sách và replay vừa bị tắt.
+     * Time a full snapshot: rrweb emits Meta, reads the DOM, then emits FullSnapshot, in one go.
+     * Applies to every snapshot: the first (even when rrweb waits for the page to load) and later ones.
+     * Returns false when the snapshot went over budget and replay was just turned off.
      */
     private checkSnapshotBudget;
-    /** Tắt hẳn replay trên trang này: session đổi cũng không bật lại. */
+    /** Turn replay off for good on this page: a new session does not turn it back on. */
     private disable;
     /**
-     * Xử lý event mới sinh ra
+     * Handle a new event
      */
     private handleNewEvent;
     /**
-     * Kích hoạt lưu dữ liệu khi ứng dụng phát sinh lỗi (Error-Triggered Capture)
+     * Send the replay when the app hits an error (error-triggered capture)
      */
     triggerErrorCapture(errorContext?: {
         message?: string;
@@ -239,16 +239,16 @@ declare class SessionReplayManager {
         type?: string;
     }): any[];
     /**
-     * Lấy toàn bộ danh sách sự kiện replay, cũ trước. Nếu không rỗng thì luôn bắt đầu bằng
-     * Meta + FullSnapshot (ảnh chụp toàn trang), nên phát lại được.
+     * Every replay event, oldest first. When not empty it always starts with
+     * Meta + FullSnapshot (a full snapshot), so it can be played back.
      */
     getReplayEvents(): any[];
     /**
-     * Xuất session replay ra file JSON và tự động tải về máy tính (Test trực tiếp không cần BE)
+     * Export the session replay as a JSON file and download it (to test without a backend)
      */
     downloadReplay(filename?: string): void;
     /**
-     * Xuất chuỗi JSON của session replay
+     * Export the session replay as a JSON string
      */
     exportReplay(): {
         events: any[];
@@ -257,63 +257,63 @@ declare class SessionReplayManager {
         sizeBytes: number;
     };
     /**
-     * Dừng ghi hình
+     * Stop recording
      */
     stop(): void;
-    /** Dừng ghi do SDK tự quyết định (session không được lấy mẫu, trang quá nặng). */
+    /** Stop recording on the SDK's own decision (session not sampled, page too heavy). */
     private halt;
 }
 
 /**
- * Các tùy chọn cấu hình khi khởi tạo Werci SDK
+ * Options for initializing the Werci SDK
  */
 interface WerciConfig {
     /**
-     * Khóa định danh ứng dụng hoặc token xác thực (Publishable API Key, ví dụ: 'vecta_pub_...')
+     * The project's ingest key (publishable API key, e.g. 'werci_pub_...')
      */
     apiKey?: string;
     /**
-     * Giao thức truyền tải OTLP: 'proto' (mặc định - binary Protobuf cho Werci BE) hoặc 'http' (JSON)
+     * OTLP transport: 'proto' (default, binary Protobuf for the Werci backend) or 'http' (JSON)
      */
     protocol?: 'proto' | 'http';
     /**
-     * Tên định danh ứng dụng (mặc định: 'werci-web-app')
+     * Your app's name (default: 'werci-web-app')
      */
     serviceName?: string;
     /**
-     * Phiên bản ứng dụng (mặc định: '1.0.0')
+     * Your app's version (default: '1.0.0')
      */
     serviceVersion?: string;
     /**
-     * Môi trường triển khai (production, staging, development)
+     * Deployment environment (production, staging, development)
      */
     environment?: string;
     /**
-     * Tỷ lệ lấy mẫu (từ 0.0 đến 1.0, mặc định: 1.0 là 100%)
+     * Sampling rate, from 0.0 to 1.0 (default: 1.0, i.e. 100%)
      */
     sampleRate?: number;
     /**
-     * Chu kỳ gom mẻ gửi dữ liệu tính bằng mili-giây (mặc định: 2000ms)
+     * Batch export interval in milliseconds (default: 2000ms)
      */
     batchDelayMillis?: number;
     /**
-     * Bật/tắt tự động che dữ liệu nhạy cảm PII như Email, Số điện thoại (mặc định: true)
+     * Mask personal data such as emails and phone numbers (default: true)
      */
     redactPii?: boolean;
     /**
-     * Quy tắc che dữ liệu tùy chỉnh: mảng các cặp [Regex, ThayThế]
+     * Custom masking rules: an array of [RegExp, replacement] pairs
      */
     customRedactRules?: Array<[RegExp, string]>;
     /**
-     * Header tùy chỉnh gửi kèm khi export log/trace (ví dụ: { 'x-tenant-id': '...' })
+     * Custom headers sent with exported logs and traces (e.g. { 'x-tenant-id': '...' })
      */
     headers?: Record<string, string>;
     /**
-     * Danh sách URL cần bỏ qua, không ghi nhận trace/log
+     * URLs to ignore: no traces or logs are recorded for them
      */
     ignoreUrls?: (string | RegExp)[];
     /**
-     * Cờ bật/tắt từng nhóm tính năng thu thập
+     * Turn each group of collection features on or off
      */
     enableErrors?: boolean;
     enableUserAction?: boolean;
@@ -325,39 +325,39 @@ interface WerciConfig {
     enableLongTasks?: boolean;
     enableConsole?: boolean;
     /**
-     * Cấu hình Session Replay (sử dụng rrweb)
+     * Session replay (rrweb)
      */
     enableSessionReplay?: boolean;
     /**
-     * Tỷ lệ phiên được ghi và gửi đầy đủ từ đầu phiên (0.0 đến 1.0, mặc định: 1.0 = mọi phiên).
-     * Quyết định một lần cho mỗi session, dùng chung cho mọi trang và mọi tab của session đó.
+     * Share of sessions recorded and sent in full from the start (0.0 to 1.0, default: 1.0 = every session).
+     * Decided once per session and shared by all its pages and tabs.
      */
     replaySampleRate?: number;
     /**
-     * Phiên không trúng replaySampleRate: tỷ lệ được giữ buffer để gửi khi có lỗi
-     * (0.0 đến 1.0, mặc định: 1.0). Chỉ có tác dụng khi replayErrorOnly = true.
+     * Of the sessions not sampled by replaySampleRate, the share that keeps a buffer to send on an error
+     * (0.0 to 1.0, default: 1.0). Only applies when replayErrorOnly = true.
      */
     errorReplaySampleRate?: number;
     /**
-     * true (mặc định): phiên không trúng replaySampleRate vẫn giữ buffer; có lỗi thì gửi buffer
-     * rồi ghi tiếp đến hết phiên.
-     * false: phiên không trúng replaySampleRate không ghi gì.
+     * true (default): sessions not sampled by replaySampleRate still keep a buffer; on an error the buffer is sent
+     * and the session is recorded to its end.
+     * false: sessions not sampled by replaySampleRate record nothing.
      */
     replayErrorOnly?: boolean;
     replayBufferDurationMs?: number;
     replayAutoDownloadOnError?: boolean;
     replayMaskAllInputs?: boolean;
     /**
-     * Plugin rrweb ghi console vào timeline replay (mặc định: tắt)
-     * Khác với enableConsole: enableConsole đẩy log lên pipeline OTel,
-     * replayConsolePlugin nhúng log vào chính timeline DOM để xem cạnh thao tác user.
+     * rrweb plugin that records the console into the replay timeline (default: off)
+     * Unlike enableConsole, which sends logs through the OTel pipeline,
+     * replayConsolePlugin embeds them in the replay itself, next to the user's actions.
      */
     replayConsolePlugin?: boolean;
     replayConsoleLevels?: ReplayConsoleLevel[];
     replayConsoleMaxArgLength?: number;
     /**
-     * Plugin rrweb ghi network (fetch + XHR) vào timeline replay (mặc định: tắt)
-     * Lưu ý: header sẽ được che giá trị, body mặc định KHÔNG ghi.
+     * rrweb plugin that records network requests (fetch + XHR) into the replay timeline (default: off)
+     * Header values are masked; bodies are NOT recorded by default.
      */
     replayNetworkPlugin?: boolean;
     replayNetworkRecordRequestBody?: boolean;
@@ -366,12 +366,12 @@ interface WerciConfig {
     replayNetworkIgnoreUrls?: (string | RegExp)[];
     replayNetworkAllowUrls?: (string | RegExp)[];
     /**
-     * Chế độ debug in thêm thông tin ra console trình duyệt (mặc định: false)
+     * Print the SDK's debug logs in the browser console (default: false)
      */
     debug?: boolean;
 }
 /**
- * Ngữ cảnh người dùng
+ * User context
  */
 interface UserContext {
     id?: string;
@@ -381,7 +381,7 @@ interface UserContext {
     [key: string]: any;
 }
 /**
- * Bản ghi breadcrumb vết hành vi
+ * A breadcrumb: one step of the user's actions
  */
 interface Breadcrumb {
     category: string;
@@ -395,87 +395,87 @@ declare function setDebugMode(enabled: boolean): void;
 
 /**
  * OpenTelemetry Semantic Conventions (v1.45+)
- * Tập hợp các hằng số Tên Sự Kiện (Event Names) và Thuộc Tính (Attributes)
- * tuân thủ tuyệt đối theo chuẩn quốc tế OpenTelemetry.
+ * Event names and attribute names,
+ * following the OpenTelemetry semantic conventions.
  */
 /**
- * Sự cố sập ứng dụng (Fatal Crash).
- * Chuẩn: OpenTelemetry EVENT_APP_CRASH ('app.crash')
+ * Fatal crash of the app.
+ * Standard: OpenTelemetry EVENT_APP_CRASH ('app.crash')
  * @see https://github.com/open-telemetry/semantic-conventions/blob/main/docs/events/app-events.md
  */
 declare const EVENT_APP_CRASH = "app.crash";
 /**
- * Ngoại lệ / Lỗi phát sinh trong ứng dụng.
- * Chuẩn: OpenTelemetry EVENT_EXCEPTION ('exception')
+ * An exception or error in the app.
+ * Standard: OpenTelemetry EVENT_EXCEPTION ('exception')
  */
 declare const EVENT_EXCEPTION = "exception";
 /**
- * Đo lường hiệu năng trải nghiệm người dùng Web Vitals (LCP, INP, CLS, FCP, TTFB).
- * Chuẩn: OpenTelemetry EVENT_BROWSER_WEB_VITAL ('browser.web_vital')
+ * A Web Vitals measurement (LCP, INP, CLS, FCP, TTFB).
+ * Standard: OpenTelemetry EVENT_BROWSER_WEB_VITAL ('browser.web_vital')
  */
 declare const EVENT_BROWSER_WEB_VITAL = "browser.web_vital";
 /**
- * Tương tác click chuột của người dùng.
- * Chuẩn: OpenTelemetry CLICK_EVENT_NAME ('browser.user_action.click')
+ * A user's click.
+ * Standard: OpenTelemetry CLICK_EVENT_NAME ('browser.user_action.click')
  */
 declare const EVENT_BROWSER_USER_ACTION_CLICK = "browser.user_action.click";
 /**
- * Vết hành động người dùng (Breadcrumbs).
- * Chuẩn: OpenTelemetry Browser User Action ('browser.user_action.breadcrumb')
+ * A breadcrumb (one step of the user's actions).
+ * Standard: OpenTelemetry Browser User Action ('browser.user_action.breadcrumb')
  */
 declare const EVENT_BROWSER_USER_ACTION_BREADCRUMB = "browser.user_action.breadcrumb";
 /**
- * Điều hướng trang (Navigation / Route Change).
- * Chuẩn: OpenTelemetry BROWSER_NAVIGATION_EVENT_NAME ('browser.navigation')
+ * A page navigation or route change.
+ * Standard: OpenTelemetry BROWSER_NAVIGATION_EVENT_NAME ('browser.navigation')
  */
 declare const EVENT_BROWSER_NAVIGATION = "browser.navigation";
 /**
- * Đo lường thời gian tải tài nguyên (Images, Scripts, Fonts, CSS).
- * Chuẩn: OpenTelemetry RESOURCE_TIMING_EVENT_NAME ('browser.resource_timing')
+ * Load timing of a resource (images, scripts, fonts, CSS).
+ * Standard: OpenTelemetry RESOURCE_TIMING_EVENT_NAME ('browser.resource_timing')
  */
 declare const EVENT_BROWSER_RESOURCE_TIMING = "browser.resource_timing";
 /**
- * Thu thập log console trình duyệt (console.warn, console.error).
- * Chuẩn: OpenTelemetry CONSOLE_LOG_EVENT_NAME ('browser.console')
+ * A browser console log (console.warn, console.error).
+ * Standard: OpenTelemetry CONSOLE_LOG_EVENT_NAME ('browser.console')
  */
 declare const EVENT_BROWSER_CONSOLE = "browser.console";
 /**
- * Tác vụ nặng làm nghẽn Main Thread (>50ms).
- * Chuẩn: OpenTelemetry Long Task ('browser.long_task')
+ * A long task blocking the main thread (>50ms).
+ * Standard: OpenTelemetry Long Task ('browser.long_task')
  */
 declare const EVENT_BROWSER_LONG_TASK = "browser.long_task";
 /**
- * Hiệu năng giật lag khung hình / UI Jank.
- * Chuẩn: OpenTelemetry EVENT_APP_JANK ('app.jank')
+ * UI jank (dropped frames).
+ * Standard: OpenTelemetry EVENT_APP_JANK ('app.jank')
  */
 declare const EVENT_APP_JANK = "app.jank";
-/** Mã định danh sự cố crash duy nhất (Deduplication ID) */
+/** Unique crash ID (for deduplication) */
 declare const ATTR_APP_CRASH_ID = "app.crash.id";
-/** Tên loại ngoại lệ (TypeError, ReferenceError, SIGSEGV...) */
+/** Exception type (TypeError, ReferenceError, SIGSEGV...) */
 declare const ATTR_EXCEPTION_TYPE = "exception.type";
-/** Nội dung chi tiết của ngoại lệ */
+/** Exception message */
 declare const ATTR_EXCEPTION_MESSAGE = "exception.message";
-/** Vết ngăn xếp ngoại lệ (Stacktrace) */
+/** Exception stack trace */
 declare const ATTR_EXCEPTION_STACKTRACE = "exception.stacktrace";
-/** Cờ đánh dấu ngoại lệ có thoát ra ngoài làm sập luồng thực thi hay không */
+/** Whether the exception escaped and ended the execution */
 declare const ATTR_EXCEPTION_ESCAPED = "exception.escaped";
-/** Mã định danh phiên làm việc (Session ID) */
+/** Session ID */
 declare const ATTR_SESSION_ID = "session.id";
-/** Mã định danh người dùng */
+/** User ID */
 declare const ATTR_USER_ID = "user.id";
-/** Email người dùng */
+/** User email */
 declare const ATTR_USER_EMAIL = "user.email";
-/** Tên hệ điều hành ('Web', 'Android', 'iOS', 'Windows', 'MacOS'...) */
+/** Operating system name ('Web', 'Android', 'iOS', 'Windows', 'MacOS'...) */
 declare const ATTR_OS_NAME = "os.name";
-/** Tên dịch vụ / ứng dụng */
+/** Service (app) name */
 declare const ATTR_SERVICE_NAME = "service.name";
-/** Phiên bản dịch vụ / ứng dụng */
+/** Service (app) version */
 declare const ATTR_SERVICE_VERSION = "service.version";
-/** Môi trường triển khai (production, staging, development) */
+/** Deployment environment (production, staging, development) */
 declare const ATTR_DEPLOYMENT_ENVIRONMENT = "deployment.environment.name";
-/** URL đầy đủ */
+/** Full URL */
 declare const ATTR_URL_FULL = "url.full";
-/** Đường dẫn URL */
+/** URL path */
 declare const ATTR_URL_PATH = "url.path";
 declare const ATTR_BROWSER_WEB_VITAL_NAME = "browser.web_vital.name";
 declare const ATTR_BROWSER_WEB_VITAL_VALUE = "browser.web_vital.value";
@@ -489,85 +489,85 @@ declare const ATTR_BROWSER_WEB_VITAL_NAVIGATION_TYPE = "browser.web_vital.naviga
  */
 declare const Werci: {
     /**
-     * OTLP Trace Exporter Protobuf chuẩn cho Werci Backend (/v1/traces)
+     * OTLP Protobuf trace exporter for the Werci backend (/v1/traces)
      */
     OTLPTraceExporter: typeof OTLPTraceExporter;
     /**
-     * OTLP Log Exporter Protobuf chuẩn cho Werci Backend (/v1/logs)
+     * OTLP Protobuf log exporter for the Werci backend (/v1/logs)
      */
     OTLPLogExporter: typeof OTLPLogExporter;
     /**
-     * OTLP Metric Exporter Protobuf chuẩn cho Werci Backend (/v1/metrics)
+     * OTLP Protobuf metric exporter for the Werci backend (/v1/metrics)
      */
     OTLPMetricExporter: typeof OTLPMetricExporter;
     /**
-     * Lấy OpenTelemetry Meter để khởi tạo custom instruments
+     * Get the OpenTelemetry Meter to create custom instruments
      */
     getMeter: (name?: string) => _opentelemetry_api.Meter | null;
     /**
-     * Bật/tắt chế độ debug log ra console
+     * Turn debug logging to the console on or off
      */
     setDebugMode: (enabled: boolean) => void;
     /**
-     * Khởi tạo Werci Web SDK
+     * Initialize the Werci Web SDK
      */
     init: (config: WerciConfig) => Promise<boolean>;
     /**
-     * Đặt thông tin người dùng đang đăng nhập
+     * Set the signed-in user
      */
     setUser: (user: UserContext) => void;
     /**
-     * Xóa thông tin người dùng khi đăng xuất
+     * Clear the user on sign-out
      */
     clearUser: () => void;
     /**
-     * Bắt và gửi lỗi thủ công
+     * Report a handled error
      */
     captureException: (error: Error | string, extraAttributes?: Record<string, any>) => void;
     /**
-     * Bắt sự cố sập ứng dụng (Fatal Crash), tạo Trace Span lỗi gửi về /v1/traces và flush ngay lập tức
+     * Report a fatal crash: creates an error span sent to /v1/traces and flushes at once
      */
     captureCrash: (error: Error | string, attributes?: Record<string, any>) => Promise<{
         traceId: string;
         spanId: string;
     }>;
     /**
-     * Thêm một vết hành động của người dùng (Breadcrumb)
+     * Add a breadcrumb (one step of the user's actions)
      */
     addBreadcrumb: (breadcrumb: Breadcrumb) => void;
     /**
-     * Tạo một Trace Span thủ công để theo dõi tác vụ
+     * Run a function inside a span, to time it
      */
     trace: <T>(name: string, fn: (span: any) => Promise<T> | T, attributes?: Record<string, any>) => Promise<T>;
     /**
-     * Bắt đầu một Span độc lập
+     * Start a standalone span
      */
     startSpan: (name: string, attributes?: Record<string, any>) => _opentelemetry_api.Span;
     /**
-     * Lấy Trace ID và Span ID hiện tại
+     * Get the current trace ID and span ID
      */
     getTraceContext: () => {
         traceId?: string;
         spanId?: string;
     };
     /**
-     * Thiết lập nhãn nghiệp vụ W3C Baggage (truyền xuyên suốt backend)
+     * Set a W3C Baggage entry (propagated to the backend)
      */
     setBaggage: (key: string, value: string) => void;
     /**
-     * Lấy nhãn W3C Baggage
+     * Get a W3C Baggage entry
      */
     getBaggage: (key: string) => string | undefined;
     /**
-     * Ghi nhận chỉ số định lượng (Metrics gửi về /v1/metrics)
+     * Record a metric value (sent to /v1/metrics)
      */
     recordMetric: (name: string, value: number, unit?: string, attributes?: Record<string, any>) => void;
     /**
-     * Tăng bộ đếm Counter Metric (gửi về /v1/metrics)
+     * Increment a counter metric (sent to /v1/metrics)
      */
     incrementCounter: (name: string, delta?: number, attributes?: Record<string, any>) => void;
     /**
-     * Đo lường và gửi chỉ số RAM JS Heap & thiết bị về /v1/metrics
+     * Measure JS heap memory and device data, sent to /v1/metrics
      */
     recordMemoryMetrics: () => {
         usedJSHeapSize?: number;
@@ -578,31 +578,31 @@ declare const Werci: {
         percentUsed?: number;
     };
     /**
-     * Đo lường và gửi chỉ số CPU Blocking Time về /v1/metrics
+     * Measure CPU blocking time, sent to /v1/metrics
      */
     recordCpuMetrics: (blockingDurationMs?: number) => void;
     /**
-     * Đo lường và gửi số lượng request / giây (Throughput) về /v1/metrics
+     * Measure requests per second (throughput), sent to /v1/metrics
      */
     recordRequestRate: (requestsCount: number, durationSeconds: number, attributes?: Record<string, any>) => number;
     /**
-     * Đo lường và gửi tỷ lệ lỗi HTTP 500 về /v1/metrics
+     * Measure the HTTP 5xx error rate, sent to /v1/metrics
      */
     recordErrorRate: (errorCount: number, totalCount: number, attributes?: Record<string, any>) => number;
     /**
-     * Đo lường và gửi chi tiết thời gian tải trang (Navigation Timing & TTFB) về /v1/metrics
+     * Measure page load timing (Navigation Timing and TTFB), sent to /v1/metrics
      */
     recordPageLoadMetrics: () => Record<string, number>;
     /**
-     * Lấy thông số môi trường mạng, RAM, CPU
+     * Get network, memory and CPU information
      */
     getDeviceContext: () => DeviceNetworkContext;
     /**
-     * Xuất session replay ra file JSON và tự động tải về máy tính người dùng
+     * Export the session replay as a JSON file and download it
      */
     downloadReplay: (filename?: string) => void;
     /**
-     * Xuất dữ liệu chuỗi JSON và metadata của session replay
+     * Export the session replay as a JSON string with its metadata
      */
     exportReplay: () => {
         events: any[];
@@ -611,27 +611,27 @@ declare const Werci: {
         sizeBytes: number;
     };
     /**
-     * Lấy danh sách events rrweb thô trong bộ đệm
+     * Get the raw rrweb events in the buffer
      */
     getReplayEvents: () => any[];
     /**
-     * Bắt đầu ghi hình replay thủ công
+     * Start recording the replay manually
      */
     startReplay: () => void;
     /**
-     * Dừng ghi hình replay
+     * Stop recording the replay
      */
     stopReplay: () => void;
     /**
-     * Lấy số lượng bản ghi trong bộ đệm ngoại tuyến
+     * Get the number of records in the offline buffer
      */
     getOfflineQueueLength: () => number;
     /**
-     * Đẩy ngay lập tức toàn bộ dữ liệu đang xếp hàng trong buffer
+     * Send everything queued in the buffer now
      */
     flush: () => Promise<void>;
     /**
-     * Tắt SDK
+     * Shut down the SDK
      */
     shutdown: () => Promise<void>;
 };

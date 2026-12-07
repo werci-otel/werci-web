@@ -12304,20 +12304,20 @@ function getServiceVersionWarnings(rawVersion) {
   const warnings = [];
   if (!rawVersion || !rawVersion.trim()) {
     warnings.push(
-      '[Werci SDK] "serviceVersion" ch\u01B0a \u0111\u01B0\u1EE3c c\u1EA5u h\xECnh, \u0111ang d\xF9ng m\u1EB7c \u0111\u1ECBnh "1.0.0". H\xE3y truy\u1EC1n \u0111\xFAng version b\u1EA3n build \u0111\u1EC3 kh\u1EDBp v\u1EDBi sourcemap symbolication.'
+      '[Werci SDK] "serviceVersion" is not set, using the default "1.0.0". Pass the version of your build so errors match its uploaded sourcemaps.'
     );
     return warnings;
   }
   if (rawVersion.length > 100 || rawVersion.includes("/") || /\s/.test(rawVersion)) {
     warnings.push(
-      `[Werci SDK] serviceVersion "${rawVersion}" kh\xF4ng h\u1EE3p l\u1EC7 \u0111\u1EC3 d\u1ECBch sourcemap (BE y\xEAu c\u1EA7u 1-100 k\xFD t\u1EF1, kh\xF4ng ch\u1EE9a "/" hay kho\u1EA3ng tr\u1EAFng).`
+      `[Werci SDK] serviceVersion "${rawVersion}" cannot be used to match sourcemaps (it must be 1-100 characters, without "/" or whitespace).`
     );
   }
   return warnings;
 }
 function normalizeConfig(config) {
   if (!config.apiKey && !config.headers?.Authorization) {
-    throw new Error('[Werci SDK] B\u1EAFt bu\u1ED9c ph\u1EA3i cung c\u1EA5p "apiKey" ho\u1EB7c header Authorization \u0111\u1EC3 x\xE1c th\u1EF1c.');
+    throw new Error('[Werci SDK] "apiKey" (or an Authorization header) is required.');
   }
   const endpoint = WERCI_INGEST_ENDPOINT;
   const resolvedIgnoreUrls = [
@@ -12620,7 +12620,7 @@ function safeExecute(fn, fallback) {
     return fn();
   } catch (error) {
     if (typeof console !== "undefined" && console.warn) {
-      console.warn("[Werci SDK Safe Guard] M\u1ED9t t\xE1c v\u1EE5 n\u1ED9i b\u1ED9 g\u1EB7p ngo\u1EA1i l\u1EC7:", error);
+      console.warn("[Werci SDK Safe Guard] An internal task threw:", error);
     }
     return fallback;
   }
@@ -12630,7 +12630,7 @@ async function safeAsync(fn, fallback) {
     return await fn();
   } catch (error) {
     if (typeof console !== "undefined" && console.warn) {
-      console.warn("[Werci SDK Safe Guard Async] M\u1ED9t t\xE1c v\u1EE5 b\u1EA5t \u0111\u1ED3ng b\u1ED9 g\u1EB7p ngo\u1EA1i l\u1EC7:", error);
+      console.warn("[Werci SDK Safe Guard Async] An async task threw:", error);
     }
     return fallback;
   }
@@ -12647,9 +12647,9 @@ var WerciSessionManager = class {
         sessionIdGenerator: createDefaultSessionIdGenerator(),
         sessionStore: createLocalStorageSessionStore(),
         maxDuration: 4 * 60 * 60,
-        // Tối đa 4 giờ cho một phiên
+        // A session lasts at most 4 hours
         inactivityTimeout: 30 * 60
-        // 30 phút không hoạt động thì xoay phiên mới
+        // 30 minutes of inactivity starts a new session
       });
       if (typeof this.sessionManager?.addObserver === "function") {
         this.sessionManager.addObserver({
@@ -12668,7 +12668,7 @@ var WerciSessionManager = class {
         await this.sessionManager.start();
         this.currentSessionId = this.getSessionId();
       } catch (err) {
-        console.warn("[Werci Session] Kh\xF4ng th\u1EC3 kh\u1EDFi t\u1EA1o SessionManager:", err);
+        console.warn("[Werci Session] Could not start the SessionManager:", err);
       }
     }
   }
@@ -12681,8 +12681,8 @@ var WerciSessionManager = class {
     return createSessionLogRecordProcessor(this.sessionManager);
   }
   /**
-   * Lấy session id và đánh dấu là có hoạt động (đặt lại bộ đếm 30 phút).
-   * Chỉ gọi khi thực sự có telemetry phát sinh (lỗi, breadcrumb…), không gọi theo chu kỳ.
+   * Get the session id and mark activity (resets the 30-minute timer).
+   * Call it only when telemetry is produced (an error, a breadcrumb…), never on a timer.
    */
   getSessionId() {
     return safeExecute(() => {
@@ -12693,12 +12693,12 @@ var WerciSessionManager = class {
     }, null);
   }
   /**
-   * Session id hiện tại mà KHÔNG tính là hoạt động. Dành cho code chạy theo chu kỳ (session replay).
+   * The current session id, WITHOUT marking activity. For code that runs on a timer (session replay).
    */
   getCurrentSessionId() {
     return this.currentSessionId;
   }
-  /** Đăng ký nghe đổi session. Trả về hàm huỷ đăng ký. */
+  /** Listen for session changes. Returns a function that stops listening. */
   onSessionChange(listener) {
     this.listeners.push(listener);
     return () => {
@@ -12718,14 +12718,14 @@ var WerciSessionManager = class {
 
 // src/processors/redaction.ts
 var DEFAULT_PII_RULES = [
-  // Email. Chỉ thử khớp ở ĐẦU một cụm ký tự (nhóm 1 là ký tự đứng trước, hoặc đầu chuỗi), và phần
-  // trước @ tối đa 64 ký tự: regex cũ thử lại từ mọi vị trí, tốn thời gian theo bình phương độ dài
-  // (khoảng 6 ms cho một chuỗi 1900 ký tự không có khoảng trắng). Không dùng lookbehind (?<!...):
-  // Safari dưới 16.4 không hỗ trợ, regex sẽ lỗi ngay khi nạp SDK.
+  // Email. Only tried at the START of a run of characters (group 1 is the character before it, or the start), with at
+  // most 64 characters before the @: the old regex retried at every position, taking time quadratic in the length
+  // (about 6 ms for a 1900-character string without spaces). No lookbehind (?<!...):
+  // Safari before 16.4 does not support it, and the regex would fail as the SDK loads.
   [/(^|[^\w.+-])[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+/g, "$1[email]"],
-  // Số điện thoại Việt Nam (09x, 08x, 03x, 07x, 05x hoặc +84)
+  // Vietnamese phone numbers (09x, 08x, 03x, 07x, 05x or +84)
   [/(\+84|0)[35789]\d{8}\b/g, "[phone]"],
-  // Query param nhạy cảm trên URL (password, token, secret, api_key)
+  // Sensitive URL query parameters (password, token, secret, api_key)
   [/(token|key|secret|password|passwd|auth)=([^&]+)/gi, "$1=[redacted]"]
 ];
 function createStringRedactor(customRules = [], enabled = true) {
@@ -14749,7 +14749,7 @@ function buildInstrumentations(config, onMetric) {
         new FetchInstrumentation({
           ignoreUrls: config.resolvedIgnoreUrls,
           propagateTraceHeaderCorsUrls: [/.*/]
-          // Tự động gắn W3C traceparent headers
+          // Add W3C traceparent headers
         })
       );
     }, void 0);
@@ -14849,7 +14849,7 @@ function initLongTasksObserver() {
           severityText: "WARN",
           severityNumber: 13,
           eventName: EVENT_BROWSER_LONG_TASK,
-          body: `Ph\xE1t hi\u1EC7n t\xE1c v\u1EE5 n\u1EB7ng l\xE0m ngh\u1EBDn Main Thread (${duration}ms)`,
+          body: `Long task blocked the main thread (${duration}ms)`,
           attributes: {
             "long_task.duration_ms": duration,
             "long_task.start_time": Math.round(entry.startTime),
@@ -14937,7 +14937,7 @@ var OfflineQueueManager = class {
       const saved = localStorage.getItem(OFFLINE_STORAGE_KEY);
       if (saved) {
         this.queue = JSON.parse(saved);
-        logger2.debug(`[Werci Offline] \u0110\xE3 kh\xF4i ph\u1EE5c ${this.queue.length} b\u1EA3n ghi t\u1ED3n \u0111\u1ECDng t\u1EEB b\u1ED9 nh\u1EDB.`);
+        logger2.debug(`[Werci Offline] Restored ${this.queue.length} pending records from storage.`);
       }
     }, void 0);
   }
@@ -14951,7 +14951,7 @@ var OfflineQueueManager = class {
     safeExecute(() => {
       this.queue.push({ type, payload, timestamp: Date.now() });
       this.saveToStorage();
-      logger2.debug(`[Werci Offline] \u0110\xE3 x\u1EBFp h\xE0ng 1 b\u1EA3n ghi v\xE0o offline buffer (t\u1ED5ng: ${this.queue.length})`);
+      logger2.debug(`[Werci Offline] Queued 1 record in the offline buffer (total: ${this.queue.length})`);
     }, void 0);
   }
   getQueueLength() {
@@ -14969,9 +14969,9 @@ var OfflineQueueManager = class {
     if (typeof window === "undefined") return;
     safeExecute(() => {
       window.addEventListener("online", () => {
-        logger2.info("[Werci Offline] Tr\xECnh duy\u1EC7t \u0111\xE3 k\u1EBFt n\u1ED1i m\u1EA1ng tr\u1EDF l\u1EA1i! \u0110ang \u0111\u1ED3ng b\u1ED9 d\u1EEF li\u1EC7u ngo\u1EA1i tuy\u1EBFn...");
+        logger2.info("[Werci Offline] Back online. Sending the offline records...");
         if (this.queue.length > 0) {
-          logger2.info(`[Werci Offline] \u0110\xE3 t\u1EF1 \u0111\u1ED9ng \u0111\u1ED3ng b\u1ED9 ${this.queue.length} b\u1EA3n ghi v\u1EC1 collector.`);
+          logger2.info(`[Werci Offline] Sent ${this.queue.length} offline records to the collector.`);
           this.clearQueue();
         }
       });
@@ -26260,7 +26260,7 @@ var CheckoutBuffer = class {
       this.checkouts.shift();
     }
   }
-  /** Toàn bộ event đang giữ, cũ trước. Luôn bắt đầu bằng Meta nếu không rỗng. */
+  /** Every event kept, oldest first. Always starts with Meta when not empty. */
   events() {
     return this.checkouts.flatMap((c2) => c2.events);
   }
@@ -26269,17 +26269,17 @@ var CheckoutBuffer = class {
     for (const checkout of this.checkouts) total += checkout.events.length;
     return total;
   }
-  /** Dung lượng ước tính (byte JSON) của toàn bộ bộ đệm. */
+  /** Estimated size of the whole buffer (JSON bytes). */
   bytes() {
     let total = 0;
     for (const checkout of this.checkouts) total += checkout.bytes;
     return total;
   }
-  /** Bộ đệm vượt trần: cần chụp ảnh mới để có thể bỏ checkout hiện tại. */
+  /** The buffer is over the limit: a new snapshot is needed before the current checkout can go. */
   isOverCapacity() {
     return this.size() > this.maxEvents || this.bytes() > this.maxBytes;
   }
-  /** Riêng checkout hiện tại đã vượt trần dung lượng: chụp lại cũng không nhỏ hơn. */
+  /** The current checkout alone is over the size limit: a new snapshot would be no smaller. */
   isCurrentOverCapacity() {
     const current = this.checkouts[this.checkouts.length - 1];
     return !!current && current.bytes > this.maxBytes;
@@ -26320,14 +26320,14 @@ var ReplaySegmenter = class {
   pendingMinTs = Infinity;
   pendingMaxTs = -Infinity;
   maxEvents;
-  /** Mở window mới cho session này. Phần chưa cắt của window cũ bị bỏ: hãy cut() trước. */
+  /** Open a new window for this session. The old window's uncut events are dropped: call cut() first. */
   startWindow(sessionId) {
     this.sessionId = sessionId;
     this.windowId = this.newWindowId();
     this.nextSeq = 0;
     this.clearPending();
   }
-  /** Đóng window: không nhận event nữa cho tới startWindow(). */
+  /** Close the window: no more events until startWindow(). */
   endWindow() {
     this.sessionId = null;
     this.windowId = null;
@@ -26344,7 +26344,7 @@ var ReplaySegmenter = class {
   getWindowId() {
     return this.windowId;
   }
-  /** Thêm event. Trả về true khi segment đã đủ lớn, nên cut() ngay. */
+  /** Add an event. Returns true when the segment is large enough to cut() now. */
   add(event) {
     if (!this.windowId) return false;
     if (this.nextSeq === 0 && this.pending.length === 0 && event.type !== RRWEB_META) return false;
@@ -26354,22 +26354,22 @@ var ReplaySegmenter = class {
     return this.pending.length >= this.maxEvents;
   }
   /**
-   * Thêm event có thời điểm này vào phần đang chờ thì segment kéo dài quá MAX_SEGMENT_SPAN_MS
-   * (máy ngủ, tab bị treo lâu): nên cut() trước khi add().
+   * Adding an event with this timestamp would make the pending segment span over MAX_SEGMENT_SPAN_MS
+   * (the device slept, the tab was frozen): call cut() before add().
    */
   wouldSpanTooLong(timestamp) {
     if (this.pending.length === 0) return false;
     return Math.max(this.pendingMaxTs, timestamp) - Math.min(this.pendingMinTs, timestamp) > MAX_SEGMENT_SPAN_MS;
   }
-  /** Window đã dùng gần hết seq: nên mở window mới (kèm ảnh chụp mới). */
+  /** The window is running out of seq numbers: open a new window (with a new snapshot). */
   shouldRotate() {
     return this.windowId !== null && this.nextSeq >= ROTATE_AT_SEQ;
   }
-  /** Window đã dùng hết seq cho phép: không cắt thêm được nữa. */
+  /** The window used every allowed seq: no more segments can be cut. */
   isExhausted() {
     return this.nextSeq > MAX_SEQ;
   }
-  /** Cắt phần đang chờ thành một segment. null khi không có gì (không gửi segment rỗng). */
+  /** Cut the pending events into a segment. null when there is nothing (no empty segments). */
   cut() {
     if (!this.windowId || !this.sessionId || this.pending.length === 0) return null;
     if (this.isExhausted()) return null;
@@ -26390,11 +26390,11 @@ var ReplaySegmenter = class {
       events
     };
   }
-  /** Event chưa cắt (để xuất file debug). */
+  /** Events not cut yet (for the debug file export). */
   peek() {
     return [...this.pending];
   }
-  /** BE trả request_too_large: các segment sau cắt nhỏ hơn. */
+  /** The backend answered request_too_large: cut smaller segments from now on. */
   shrink() {
     this.maxEvents = Math.max(10, Math.floor(this.maxEvents / 2));
   }
@@ -26483,17 +26483,17 @@ var ReplayTransport = class {
   encode;
   queue = [];
   queuedBytes = 0;
-  /** Nén theo thứ tự: segment vào trước được xếp hàng trước. */
+  /** Compress in order: the first segment in is queued first. */
   encoding = Promise.resolve();
   inFlight = false;
   retryTimer = null;
   stopped = false;
   clockErrors = 0;
-  /** Số response 429 liên tiếp, trên mọi segment. Response khác 429 đặt lại về 0. */
+  /** Consecutive 429 responses, across all segments. Any other response resets it to 0. */
   consecutive429 = 0;
-  /** Số segment đã gửi thành công (để debug và test). */
+  /** Segments sent successfully (for debugging and tests). */
   sentCount = 0;
-  /** Nén và xếp hàng một segment. Không bao giờ ném lỗi ra ngoài. */
+  /** Compress and queue a segment. Never throws. */
   enqueue(segment) {
     if (this.stopped) return this.encoding;
     const { events, ...meta } = segment;
@@ -26502,11 +26502,11 @@ var ReplayTransport = class {
       const body = await this.encode(events);
       this.accept(meta, body);
     }).catch((err) => {
-      logger2.warn("[Werci Replay Upload] Kh\xF4ng n\xE9n \u0111\u01B0\u1EE3c segment, b\u1ECF qua:", err);
+      logger2.warn("[Werci Replay Upload] Could not compress the segment, skipping it:", err);
     });
     return this.encoding;
   }
-  /** Chờ mọi segment đã nhận được nén và xếp hàng (dùng cho test). */
+  /** Wait until every received segment is compressed and queued (for tests). */
   idle() {
     return this.encoding;
   }
@@ -26520,8 +26520,8 @@ var ReplayTransport = class {
     return this.stopped;
   }
   /**
-   * Trang sắp đóng: gửi bằng beacon những gì còn lại (kể cả segment đang gửi dở: gửi lại là ghi đè,
-   * an toàn), cũ trước, trong ngân sách beaconBudgetBytes. Đồng bộ: trang có thể đóng ngay sau đó.
+   * The page is closing: send what is left with a beacon (including a segment mid-send: resending overwrites,
+   * so it is safe), oldest first, within beaconBudgetBytes. Synchronous: the page may close right after.
    */
   flushOnUnload(last) {
     safeExecute(() => {
@@ -26545,7 +26545,7 @@ var ReplayTransport = class {
         this.queue = this.queue.filter((q2) => !sent.has(q2));
         this.recountBytes();
       }
-      logger2.debug(`[Werci Replay Upload] pagehide: g\u1EEDi ${sent.size}/${items.length} segment b\u1EB1ng sendBeacon (${used} bytes)`);
+      logger2.debug(`[Werci Replay Upload] pagehide: sent ${sent.size}/${items.length} segments with sendBeacon (${used} bytes)`);
     }, void 0);
   }
   stop() {
@@ -26557,7 +26557,7 @@ var ReplayTransport = class {
   }
   accept(meta, body) {
     if (body.byteLength > MAX_SEGMENT_BYTES) {
-      logger2.warn(`[Werci Replay Upload] Segment ${meta.seq} n\u1EB7ng ${body.byteLength} bytes sau n\xE9n, v\u01B0\u1EE3t 4 MiB: b\u1ECF`);
+      logger2.warn(`[Werci Replay Upload] Segment ${meta.seq} is ${body.byteLength} bytes compressed, over 4 MiB: dropped`);
       this.options.onTooLarge?.();
       if (meta.seq === 0) this.fatal("snapshot_too_large");
       return;
@@ -26587,7 +26587,7 @@ var ReplayTransport = class {
     try {
       response = await this.deps.fetch(buildIngestUrl(this.options.url, item.meta, this.options.ingestKey), {
         method: "POST",
-        // Simple request: không preflight. Không thêm header nào khác (header lạ sẽ bật lại preflight).
+        // Simple request: no preflight. Add no other header (any other header brings the preflight back).
         headers: { "Content-Type": "text/plain" },
         body: item.body,
         credentials: "omit",
@@ -26622,7 +26622,7 @@ var ReplayTransport = class {
       case "retry_after": {
         this.consecutive429++;
         if (this.consecutive429 >= MAX_CONSECUTIVE_429) {
-          logger2.warn(`[Werci Replay Upload] Ingest tr\u1EA3 429 ${MAX_CONSECUTIVE_429} l\u1EA7n li\u1EC1n: d\u1EEBng g\u1EEDi replay tr\xEAn trang n\xE0y`);
+          logger2.warn(`[Werci Replay Upload] Ingest answered 429 ${MAX_CONSECUTIVE_429} times in a row: replay upload stopped on this page`);
           this.fatal("too_many_requests");
           return;
         }
@@ -26630,7 +26630,7 @@ var ReplayTransport = class {
         return;
       }
       case "fatal":
-        logger2.warn(`[Werci Replay Upload] Ingest t\u1EEB ch\u1ED1i key (${code ?? response.status}): d\u1EEBng g\u1EEDi replay`);
+        logger2.warn(`[Werci Replay Upload] Ingest rejected the key (${code ?? response.status}): replay upload stopped`);
         this.fatal(code ?? `http_${response.status}`);
         return;
       case "stop_window":
@@ -26648,14 +26648,14 @@ var ReplayTransport = class {
         return;
       case "drop":
       default:
-        logger2.warn(`[Werci Replay Upload] B\u1ECF segment ${item.meta.seq}: ${code ?? response.status}`);
+        logger2.warn(`[Werci Replay Upload] Dropped segment ${item.meta.seq}: ${code ?? response.status}`);
         this.dequeue();
     }
   }
   retryWithBackoff(item) {
     item.attempts++;
     if (item.attempts >= this.maxAttempts) {
-      logger2.warn(`[Werci Replay Upload] B\u1ECF segment ${item.meta.seq} sau ${item.attempts} l\u1EA7n th\u1EED`);
+      logger2.warn(`[Werci Replay Upload] Dropped segment ${item.meta.seq} after ${item.attempts} attempts`);
       this.dequeue();
       return;
     }
@@ -26703,9 +26703,9 @@ var REDACTED_PLUGINS = /* @__PURE__ */ new Set(["rrweb/console@1", "rrweb/networ
 var MAX_DEPTH = 8;
 var SECRET_KEYS = "password|passwd|pwd|pass|token|access_token|refresh_token|id_token|secret|client_secret|api_?key|apikey|authorization|cookie";
 var REPLAY_SECRET_RULES = [
-  // "password": "abc" trong JSON (body request, đối số console)
+  // "password": "abc" in JSON (request bodies, console arguments)
   [new RegExp(`("(?:${SECRET_KEYS})"\\s*:\\s*)"(?:[^"\\\\]|\\\\.)*"`, "gi"), '$1"[redacted]"'],
-  // password=abc trong body dạng form
+  // password=abc in form bodies
   [new RegExp(`\\b((?:${SECRET_KEYS})=)[^&\\s"]+`, "gi"), "$1[redacted]"],
   // Authorization: Bearer <token>
   [/\bBearer\s+[A-Za-z0-9._~+/=-]+/g, "Bearer [redacted]"]
@@ -26752,9 +26752,9 @@ var ReplaySampling = class {
   options;
   storage;
   random;
-  /** Quyết định trong bộ nhớ, dùng khi không có session id hoặc localStorage không dùng được. */
+  /** In-memory decision, used without a session id or when localStorage is unavailable. */
   local = null;
-  /** Chế độ của session này: đọc quyết định đã lưu, chưa có thì quyết định và lưu lại. */
+  /** This session's mode: read the stored decision, or decide and store it. */
   modeFor(sessionId) {
     const key = sessionId ?? "";
     const known = this.find(key);
@@ -26763,7 +26763,7 @@ var ReplaySampling = class {
     this.write({ sessionId: key, mode });
     return mode;
   }
-  /** Phiên buffer gặp lỗi: ghi liên tục đến hết phiên, kể cả khi tải lại trang. */
+  /** A buffered session hit an error: record continuously to its end, across page reloads too. */
   promote(sessionId) {
     this.write({ sessionId: sessionId ?? "", mode: "continuous" });
   }
@@ -26772,7 +26772,7 @@ var ReplaySampling = class {
     if (this.options.errorOnly && this.random() < this.options.errorSampleRate) return "buffer";
     return "off";
   }
-  /** localStorage là nguồn chung giữa các tab; bản trong bộ nhớ là dự phòng khi không lưu được. */
+  /** localStorage is shared between tabs; the in-memory copy is the fallback when it cannot be stored. */
   find(key) {
     if (key !== "") {
       const stored = safeExecute(() => {
@@ -26826,13 +26826,13 @@ var SnapshotScheduler = class {
   timer = null;
   idle = null;
   running = false;
-  /** Bắt đầu chu kỳ chụp. Ảnh chụp đầu tiên đã có từ lúc rrweb bắt đầu ghi. */
+  /** Start the snapshot cycle. The first snapshot was taken when rrweb started recording. */
   start() {
     if (this.running) return;
     this.running = true;
     this.scheduleTick();
   }
-  /** Chụp sớm nhất có thể lúc rảnh (ví dụ khi session đổi), rồi đếm lại chu kỳ từ đó. */
+  /** Snapshot as soon as the browser is idle (e.g. on a new session), then restart the cycle from there. */
   requestNow() {
     if (!this.running) return;
     this.cancelPending();
@@ -27567,30 +27567,30 @@ var SessionReplayManager = class {
   isRecording = false;
   stopRecordingFn = null;
   options;
-  /** Chế độ continuous khi không có upload: event giữ trong RAM (có trần). */
+  /** Continuous mode without upload: events kept in memory (capped). */
   events = [];
-  /** Chế độ continuous có upload: cắt event thành segment. */
+  /** Continuous mode with upload: events cut into segments. */
   segmenter = new ReplaySegmenter();
   transport;
   redactEvent;
   segmentTimer = null;
   unloadListenersAdded = false;
-  /** Chế độ buffer: 2 checkout gần nhất. */
+  /** Buffer mode: the last 2 checkouts. */
   buffer = new CheckoutBuffer();
   scheduler = null;
   schedulerDeps;
-  /** Đã xin chụp ảnh mới vì bộ đệm đầy, chờ ảnh đó tới. */
+  /** A new snapshot was requested because the buffer is full; waiting for it. */
   capacitySnapshotRequested = false;
-  /** Lý do replay bị tắt hẳn trên trang này (trang quá nặng, key bị từ chối...): không bật lại. */
+  /** Why replay was turned off for good on this page (page too heavy, key rejected...): it does not come back. */
   disabledReason = null;
-  /** Lúc rrweb phát Meta, tức lúc bắt đầu chụp toàn trang (null: không có lần chụp nào đang dở). */
+  /** When rrweb emitted Meta, i.e. when a full snapshot started (null: no snapshot in progress). */
   snapshotStartedAt = null;
-  /** Đã hẹn dừng rrweb ở tick sau: bỏ qua mọi event tới trong lúc chờ. */
+  /** rrweb is due to stop on the next tick: ignore every event until then. */
   haltScheduled = false;
-  /** Người dùng gọi stopReplay(): session đổi cũng không tự bật lại. */
+  /** The app called stopReplay(): a new session does not turn it back on. */
   stoppedByUser = false;
   sampling;
-  /** Chế độ của session hiện tại, quyết định một lần cho mỗi session. */
+  /** The current session's mode, decided once per session. */
   mode = "off";
   sessionId = null;
   constructor(options = {}) {
@@ -27642,21 +27642,21 @@ var SessionReplayManager = class {
       random: options.random
     });
   }
-  /** Chế độ hiện tại: continuous (ghi liên tục), buffer (giữ để gửi khi lỗi) hoặc off. */
+  /** Current mode: continuous (recording), buffer (kept to send on an error) or off. */
   getMode() {
     return this.isRecording && !this.haltScheduled ? this.mode : "off";
   }
   /**
-   * Tạo danh sách plugin rrweb theo cấu hình.
-   * Mỗi plugin được bọc trong safeExecute riêng: nếu một plugin lỗi thì
-   * việc ghi hình DOM cơ bản vẫn tiếp tục.
+   * Build the rrweb plugins from the config.
+   * Each plugin is wrapped in its own safeExecute: if one fails,
+   * the DOM recording itself carries on.
    */
   buildPlugins() {
     const plugins = [];
     if (this.options.console.enabled) {
       safeExecute(() => {
         if (typeof getRecordConsolePlugin !== "function") {
-          logger2.warn("[Werci Session Replay] Kh\xF4ng t\xECm th\u1EA5y plugin console c\u1EE7a rrweb");
+          logger2.warn("[Werci Session Replay] rrweb console plugin not found");
           return;
         }
         plugins.push(
@@ -27675,7 +27675,7 @@ var SessionReplayManager = class {
       const net = this.options.network;
       safeExecute(() => {
         if (typeof getRecordNetworkPlugin !== "function") {
-          logger2.warn("[Werci Session Replay] Kh\xF4ng t\xECm th\u1EA5y plugin network c\u1EE7a rrweb");
+          logger2.warn("[Werci Session Replay] rrweb network plugin not found");
           return;
         }
         const maskedHeaders = new Set(net.maskedHeaders.map((h2) => h2.toLowerCase()));
@@ -27684,15 +27684,15 @@ var SessionReplayManager = class {
         const matches = (url, patterns) => patterns.some((p2) => typeof p2 === "string" ? url.includes(p2) : p2.test(url));
         plugins.push(
           getRecordNetworkPlugin({
-            // Chỉ ghi header khi có che (plugin không có chế độ "che một phần",
-            // nên ta che giá trị bằng transformRequestFn bên dưới)
+            // Record headers only with masking (the plugin has no "partly masked" mode,
+            // so values are masked in transformRequestFn below)
             recordHeaders: true,
             recordBody: {
               request: net.recordRequestBody,
               response: net.recordResponseBody
             },
             initiatorTypes: ["fetch", "xmlhttprequest"],
-            // transformRequestFn trả về undefined => request bị bỏ, không đưa vào replay
+            // transformRequestFn returning undefined drops the request from the replay
             transformRequestFn: (request) => {
               const url = request?.name || "";
               if (allowUrls && allowUrls.length > 0) {
@@ -27719,14 +27719,14 @@ var SessionReplayManager = class {
       }, void 0);
     }
     if (plugins.length > 0) {
-      logger2.debug(`[Werci Session Replay] \u0110\xE3 n\u1EA1p ${plugins.length} plugin rrweb`);
+      logger2.debug(`[Werci Session Replay] Loaded ${plugins.length} rrweb plugins`);
     }
     return plugins;
   }
   /**
-   * Bắt đầu ghi hình phiên người dùng bằng rrweb.
-   * @param sessionId session hiện tại: chế độ ghi được quyết định một lần cho mỗi session.
-   *   Bỏ trống: giữ session đã biết (dùng khi gọi lại startReplay()).
+   * Start recording the user's session with rrweb.
+   * @param sessionId the current session: the recording mode is decided once per session.
+   *   When omitted, keeps the known session (used when startReplay() is called again).
    */
   start(sessionId) {
     if (typeof window === "undefined" || typeof document === "undefined") return;
@@ -27736,7 +27736,7 @@ var SessionReplayManager = class {
     if (sessionId !== void 0) this.sessionId = sessionId;
     this.mode = this.sampling.modeFor(this.sessionId);
     if (this.mode === "off") {
-      logger2.debug("[Werci Session Replay] Session n\xE0y kh\xF4ng \u0111\u01B0\u1EE3c l\u1EA5y m\u1EABu: kh\xF4ng ghi replay");
+      logger2.debug("[Werci Session Replay] Session not sampled: no replay recorded");
       return;
     }
     safeExecute(() => {
@@ -27745,7 +27745,7 @@ var SessionReplayManager = class {
       this.capacitySnapshotRequested = false;
       if (this.mode === "continuous" && !this.beginContinuous()) return;
       if (typeof record !== "function") {
-        logger2.warn("[Werci Session Replay] rrweb.record kh\xF4ng ph\u1EA3i l\xE0 function");
+        logger2.warn("[Werci Session Replay] rrweb.record is not a function");
         return;
       }
       const plugins = this.buildPlugins();
@@ -27758,12 +27758,12 @@ var SessionReplayManager = class {
           password: true,
           email: true
         },
-        // Hỗ trợ các CSS class chuẩn bảo mật
+        // Standard privacy CSS classes
         blockClass: "rr-block",
         maskTextClass: "rr-mask",
         sampling: {
           mousemove: 50,
-          // Throttle chuột 50ms để tối ưu CPU dưới 0.5%
+          // Throttle mouse moves to 50ms to keep CPU under 0.5%
           mouseInteraction: true,
           scroll: 150,
           input: "last"
@@ -27775,14 +27775,14 @@ var SessionReplayManager = class {
       this.restartScheduler();
       this.addUnloadListeners();
       logger2.info(
-        `[Werci Session Replay] \u0110\xE3 k\xEDch ho\u1EA1t ghi h\xECnh rrweb (Ch\u1EBF \u0111\u1ED9: ${this.mode === "buffer" ? `Ch\u1EC9 l\u01B0u khi c\xF3 l\u1ED7i - gi\u1EEF ${this.options.bufferDurationMs / 1e3}-${this.options.bufferDurationMs * 2 / 1e3}s g\u1EA7n nh\u1EA5t` : "Ghi li\xEAn t\u1EE5c"})`
+        `[Werci Session Replay] rrweb recording started (mode: ${this.mode === "buffer" ? `on error only - keeping the last ${this.options.bufferDurationMs / 1e3}-${this.options.bufferDurationMs * 2 / 1e3}s` : "continuous"})`
       );
     }, void 0);
   }
   /**
-   * Tạo lại bộ lên lịch chụp theo chế độ hiện tại.
-   * buffer: chụp lại mỗi bufferDurationMs để bộ đệm luôn phát lại được.
-   * continuous: không chụp định kỳ, chỉ chụp khi được yêu cầu (session đổi).
+   * Recreate the snapshot scheduler for the current mode.
+   * buffer: a new snapshot every bufferDurationMs, so the buffer can always be played back.
+   * continuous: no periodic snapshots, only on request (a new session).
    */
   restartScheduler() {
     this.scheduler?.stop();
@@ -27797,20 +27797,20 @@ var SessionReplayManager = class {
     this.restartSegmentTimer();
   }
   /**
-   * Bắt đầu ghi liên tục: mở window mới cho session hiện tại.
-   * Không có session id hợp lệ thì không gửi được (session_id là liên kết duy nhất với phiên).
+   * Start continuous recording: open a new window for the current session.
+   * Without a valid session id nothing can be sent (session_id is the only link to the session).
    */
   beginContinuous() {
     if (!this.transport) return true;
     if (!isValidSessionId(this.sessionId)) {
-      logger2.warn("[Werci Session Replay] Kh\xF4ng c\xF3 session.id h\u1EE3p l\u1EC7: kh\xF4ng g\u1EEDi \u0111\u01B0\u1EE3c replay, d\u1EEBng ghi");
+      logger2.warn("[Werci Session Replay] No valid session.id: replay cannot be sent, recording stopped");
       this.halt();
       return false;
     }
     this.segmenter.startWindow(this.sessionId);
     return true;
   }
-  /** Cắt segment định kỳ, chỉ ở chế độ continuous có upload. */
+  /** Cut segments periodically, only in continuous mode with upload. */
   restartSegmentTimer() {
     if (this.segmentTimer !== null) this.schedulerDeps.clearTimeout(this.segmentTimer);
     this.segmentTimer = null;
@@ -27823,31 +27823,31 @@ var SessionReplayManager = class {
     };
     tick();
   }
-  /** Thêm event vào segment đang chờ, cắt khi segment đủ lớn hoặc kéo dài quá lâu. */
+  /** Add an event to the pending segment; cut it when it is large or long enough. */
   addToSegment(event) {
     if (this.segmenter.wouldSpanTooLong(event.timestamp)) this.flushSegment();
     if (this.segmenter.add(event)) this.flushSegment();
   }
-  /** Cắt phần đang chờ thành segment và gửi. Không có gì thì không gửi. */
+  /** Cut the pending events into a segment and send it. Nothing pending, nothing sent. */
   flushSegment() {
     safeExecute(() => {
       if (!this.transport || !this.segmenter.hasWindow()) return;
       const segment = this.segmenter.cut();
       if (segment) this.transport.enqueue(segment);
       if (this.segmenter.shouldRotate() && isValidSessionId(this.sessionId)) {
-        logger2.debug("[Werci Session Replay] Window g\u1EA7n h\u1EBFt seq: m\u1EDF window m\u1EDBi");
+        logger2.debug("[Werci Session Replay] Window is running out of sequence numbers: opening a new window");
         this.segmenter.startWindow(this.sessionId);
         this.scheduler?.requestNow();
         return;
       }
       if (this.segmenter.isExhausted()) {
-        logger2.warn("[Werci Session Replay] Window \u0111\xE3 d\xF9ng h\u1EBFt 2000 segment: d\u1EEBng ghi replay");
+        logger2.warn("[Werci Session Replay] Window reached 2000 segments: recording stopped");
         this.segmenter.endWindow();
         this.disable("seq_exhausted");
       }
     }, void 0);
   }
-  /** Tab bị ẩn: gửi ngay phần đang chờ. Trang đóng: gửi phần còn lại bằng beacon. */
+  /** Tab hidden: send what is pending now. Page closing: send the rest with a beacon. */
   addUnloadListeners() {
     if (this.unloadListenersAdded || typeof window === "undefined" || typeof document === "undefined") return;
     this.unloadListenersAdded = true;
@@ -27865,8 +27865,8 @@ var SessionReplayManager = class {
     }, void 0);
   }
   /**
-   * Session đổi ngay trong tab đang mở: event cũ thuộc session trước, không được lẫn sang session mới.
-   * Xoá dữ liệu đang giữ, quyết định chế độ cho session mới, rồi chụp toàn trang mới lúc rảnh.
+   * The session changed in the open tab: old events belong to the previous session and must not mix into the new one.
+   * Clear what is kept, decide the new session's mode, then take a new full snapshot when idle.
    */
   handleSessionChange(newSessionId) {
     safeExecute(() => {
@@ -27884,28 +27884,28 @@ var SessionReplayManager = class {
       this.mode = this.sampling.modeFor(newSessionId);
       if (this.mode === "off") {
         this.halt();
-        logger2.debug("[Werci Session Replay] Session m\u1EDBi kh\xF4ng \u0111\u01B0\u1EE3c l\u1EA5y m\u1EABu: d\u1EEBng ghi replay");
+        logger2.debug("[Werci Session Replay] New session not sampled: recording stopped");
         return;
       }
       if (this.mode === "continuous" && !this.beginContinuous()) return;
       this.restartScheduler();
       this.scheduler?.requestNow();
-      logger2.debug("[Werci Session Replay] Session \u0111\u1ED5i: \u0111\xE3 xo\xE1 d\u1EEF li\u1EC7u replay c\u0169, ch\u1EDD ch\u1EE5p to\xE0n trang m\u1EDBi");
+      logger2.debug("[Werci Session Replay] Session changed: old replay data cleared, waiting for a new full snapshot");
     }, void 0);
   }
-  /** Một lần chụp toàn trang quá lâu: tắt replay để không làm trang khựng thêm lần nào nữa. */
+  /** A full snapshot took too long: turn replay off so the page never stutters again. */
   disableForHeavyPage(durationMs) {
     if (this.haltScheduled || this.disabledReason) return;
     logger2.warn(
-      `[Werci Session Replay] Ch\u1EE5p to\xE0n trang m\u1EA5t ${Math.round(durationMs)}ms (ng\u01B0\u1EE1ng ${this.options.snapshotBudgetMs}ms). T\u1EAFt session replay tr\xEAn trang n\xE0y \u0111\u1EC3 kh\xF4ng \u1EA3nh h\u01B0\u1EDFng hi\u1EC7u n\u0103ng.`
+      `[Werci Session Replay] Full snapshot took ${Math.round(durationMs)}ms (limit ${this.options.snapshotBudgetMs}ms). Session replay turned off on this page to protect performance.`
     );
     this.disableSoon("heavy_page");
   }
   /**
-   * Tắt replay khi đang ở giữa một lần chụp của rrweb (gọi từ emit).
-   * Bỏ ngay dữ liệu đang giữ và không gửi gì nữa (ảnh chụp quá nặng không đáng gửi), nhưng dừng
-   * rrweb ở tick sau: nếu dừng ngay trong lần chụp đầu, rrweb gắn bộ theo dõi DOM SAU khi hàm
-   * dừng đã chạy, và bộ theo dõi đó không bao giờ được gỡ.
+   * Turn replay off in the middle of an rrweb snapshot (called from emit).
+   * Drop what is kept at once and send nothing more (a too-heavy snapshot is not worth sending), but stop
+   * rrweb on the next tick: stopped inside the first snapshot, rrweb attaches its DOM observer AFTER the stop
+   * function ran, and that observer is never removed.
    */
   disableSoon(reason) {
     if (this.haltScheduled || this.disabledReason) return;
@@ -27919,9 +27919,9 @@ var SessionReplayManager = class {
     this.schedulerDeps.setTimeout(() => safeExecute(() => this.halt(), void 0), 0);
   }
   /**
-   * Đo thời gian chụp toàn trang: rrweb phát Meta, chụp DOM, rồi phát FullSnapshot, liền một mạch.
-   * Áp dụng cho mọi lần chụp: lần đầu (kể cả khi rrweb chờ trang tải xong mới chụp) và chụp lại.
-   * Trả về false khi lần chụp vượt ngân sách và replay vừa bị tắt.
+   * Time a full snapshot: rrweb emits Meta, reads the DOM, then emits FullSnapshot, in one go.
+   * Applies to every snapshot: the first (even when rrweb waits for the page to load) and later ones.
+   * Returns false when the snapshot went over budget and replay was just turned off.
    */
   checkSnapshotBudget(event) {
     if (event.type === RRWEB_META) {
@@ -27935,7 +27935,7 @@ var SessionReplayManager = class {
     this.disableForHeavyPage(durationMs);
     return false;
   }
-  /** Tắt hẳn replay trên trang này: session đổi cũng không bật lại. */
+  /** Turn replay off for good on this page: a new session does not turn it back on. */
   disable(reason) {
     this.disabledReason = reason;
     this.halt();
@@ -27943,7 +27943,7 @@ var SessionReplayManager = class {
     this.buffer.clear();
   }
   /**
-   * Xử lý event mới sinh ra
+   * Handle a new event
    */
   handleNewEvent(rawEvent) {
     safeExecute(() => {
@@ -27959,7 +27959,7 @@ var SessionReplayManager = class {
         if (this.events.length === 0 && event.type !== RRWEB_META) return;
         this.events.push(event);
         if (this.events.length > DEFAULT_MAX_BUFFER_EVENTS) {
-          logger2.warn("[Werci Session Replay] Kh\xF4ng c\xF3 upload v\xE0 b\u1ED9 nh\u1EDB replay \u0111\xE3 \u0111\u1EA7y: d\u1EEBng ghi");
+          logger2.warn("[Werci Session Replay] Upload is off and the replay memory is full: recording stopped");
           this.halt();
         }
         return;
@@ -27967,7 +27967,7 @@ var SessionReplayManager = class {
       if (event.type === RRWEB_META) this.capacitySnapshotRequested = false;
       this.buffer.push(event);
       if (event.type === RRWEB_FULL_SNAPSHOT && this.buffer.isCurrentOverCapacity()) {
-        logger2.warn("[Werci Session Replay] \u1EA2nh ch\u1EE5p to\xE0n trang l\u1EDBn h\u01A1n tr\u1EA7n b\u1ED9 \u0111\u1EC7m: t\u1EAFt session replay tr\xEAn trang n\xE0y");
+        logger2.warn("[Werci Session Replay] Full snapshot is larger than the buffer limit: session replay turned off on this page");
         this.disableSoon("snapshot_too_large");
         return;
       }
@@ -27978,7 +27978,7 @@ var SessionReplayManager = class {
     }, void 0);
   }
   /**
-   * Kích hoạt lưu dữ liệu khi ứng dụng phát sinh lỗi (Error-Triggered Capture)
+   * Send the replay when the app hits an error (error-triggered capture)
    */
   triggerErrorCapture(errorContext) {
     if (!this.options.enabled || !this.isRecording || this.haltScheduled) return [];
@@ -28001,7 +28001,7 @@ var SessionReplayManager = class {
       }, void 0);
     }
     logger2.info(
-      `[Werci Session Replay] \u{1F6A8} \u0110\xE3 tr\xEDch xu\u1EA5t ${replayEvents.length} events replay t\u1EEB b\u1ED9 \u0111\u1EC7m (${this.options.bufferDurationMs / 1e3}s g\u1EA7n nh\u1EA5t) cho s\u1EF1 c\u1ED1: ${errorContext?.message || "Error"}`
+      `[Werci Session Replay] \u{1F6A8} Extracted ${replayEvents.length} replay events from the buffer (${this.options.bufferDurationMs / 1e3}s) for: ${errorContext?.message || "Error"}`
     );
     if (this.options.autoDownloadOnError) {
       const filename = `werci-replay-crash-${Date.now()}.json`;
@@ -28014,22 +28014,22 @@ var SessionReplayManager = class {
     return replayEvents;
   }
   /**
-   * Lấy toàn bộ danh sách sự kiện replay, cũ trước. Nếu không rỗng thì luôn bắt đầu bằng
-   * Meta + FullSnapshot (ảnh chụp toàn trang), nên phát lại được.
+   * Every replay event, oldest first. When not empty it always starts with
+   * Meta + FullSnapshot (a full snapshot), so it can be played back.
    */
   getReplayEvents() {
     if (this.mode === "buffer") return this.buffer.events();
     return this.transport ? this.segmenter.peek() : [...this.events];
   }
   /**
-   * Xuất session replay ra file JSON và tự động tải về máy tính (Test trực tiếp không cần BE)
+   * Export the session replay as a JSON file and download it (to test without a backend)
    */
   downloadReplay(filename) {
     if (typeof window === "undefined" || typeof document === "undefined") return;
     safeExecute(() => {
       const events = this.getReplayEvents();
       if (events.length === 0) {
-        logger2.warn("[Werci Session Replay] Ch\u01B0a c\xF3 s\u1EF1 ki\u1EC7n replay n\xE0o \u0111\u01B0\u1EE3c ghi l\u1EA1i.");
+        logger2.warn("[Werci Session Replay] No replay events recorded yet.");
         return;
       }
       const name = filename || `werci-session-replay-${Date.now()}.json`;
@@ -28044,14 +28044,14 @@ var SessionReplayManager = class {
       document.body.removeChild(a2);
       URL.revokeObjectURL(url);
       logger2.info(
-        `[Werci Session Replay] \u{1F4E5} \u0110\xE3 t\u1EA3i file "${name}" v\u1EC1 m\xE1y t\xEDnh (${events.length} events, ${(blob2.size / 1024).toFixed(
+        `[Werci Session Replay] \u{1F4E5} Downloaded "${name}" (${events.length} events, ${(blob2.size / 1024).toFixed(
           1
         )} KB).`
       );
     }, void 0);
   }
   /**
-   * Xuất chuỗi JSON của session replay
+   * Export the session replay as a JSON string
    */
   exportReplay() {
     const events = this.getReplayEvents();
@@ -28065,13 +28065,13 @@ var SessionReplayManager = class {
     };
   }
   /**
-   * Dừng ghi hình
+   * Stop recording
    */
   stop() {
     this.stoppedByUser = true;
     this.halt();
   }
-  /** Dừng ghi do SDK tự quyết định (session không được lấy mẫu, trang quá nặng). */
+  /** Stop recording on the SDK's own decision (session not sampled, page too heavy). */
   halt() {
     this.haltScheduled = false;
     this.snapshotStartedAt = null;
@@ -28120,12 +28120,12 @@ var WerciClient = class _WerciClient {
     return _WerciClient.instance;
   }
   /**
-   * Khởi tạo Werci SDK
+   * Initialize the Werci SDK
    */
   async init(userConfig) {
     return safeAsync(async () => {
       if (this.isInitialized) {
-        logger2.warn("Werci SDK \u0111\xE3 \u0111\u01B0\u1EE3c kh\u1EDFi t\u1EA1o tr\u01B0\u1EDBc \u0111\xF3. B\u1ECF qua l\u1EC7nh g\u1ECDi l\u1EB7p l\u1EA1i.");
+        logger2.warn("Werci SDK is already initialized. Ignoring the repeated call.");
         return true;
       }
       this.config = normalizeConfig(userConfig);
@@ -28135,7 +28135,7 @@ var WerciClient = class _WerciClient {
           logger2.warn(warning);
         }
       }
-      logger2.info("\u0110ang kh\u1EDFi t\u1EA1o Werci SDK v\u1EDBi endpoint c\u1ED1 \u0111\u1ECBnh:", WERCI_TRACES_URL);
+      logger2.info("Initializing Werci SDK with the fixed endpoint:", WERCI_TRACES_URL);
       this.sessionManager = new WerciSessionManager();
       await this.sessionManager.start();
       const logProcessors = [];
@@ -28216,9 +28216,9 @@ var WerciClient = class _WerciClient {
           bufferDurationMs: this.config.replayBufferDurationMs,
           autoDownloadOnError: this.config.replayAutoDownloadOnError,
           maskAllInputs: this.config.replayMaskAllInputs,
-          // Ingest key của replay chính là apiKey (hoặc token trong header Authorization)
+          // Replay uses the same ingest key: apiKey (or the token in the Authorization header)
           upload: { url: WERCI_REPLAYS_URL, ingestKey: this.resolveIngestKey() },
-          // Cùng luật che với log (redactPii, customRedactRules), cộng luật bí mật luôn bật cho replay
+          // Same masking rules as logs (redactPii, customRedactRules), plus the secret rules always on for replay
           redactEvent: createReplayRedactor(this.config.customRedactRules, this.config.redactPii),
           console: {
             enabled: this.config.replayConsolePlugin,
@@ -28230,7 +28230,7 @@ var WerciClient = class _WerciClient {
             recordRequestBody: this.config.replayNetworkRecordRequestBody,
             recordResponseBody: this.config.replayNetworkRecordResponseBody,
             maskedHeaders: this.config.replayNetworkMaskedHeaders,
-            // Mặc định kế thừa ignoreUrls chung của SDK nếu người dùng không khai báo riêng
+            // Falls back to the SDK's ignoreUrls when not set
             ignoreUrls: this.config.replayNetworkIgnoreUrls && this.config.replayNetworkIgnoreUrls.length > 0 ? this.config.replayNetworkIgnoreUrls : this.config.resolvedIgnoreUrls,
             allowUrls: this.config.replayNetworkAllowUrls
           }
@@ -28241,36 +28241,36 @@ var WerciClient = class _WerciClient {
         });
       }
       this.isInitialized = true;
-      logger2.info("Werci SDK \u0111\xE3 kh\u1EDFi t\u1EA1o th\xE0nh c\xF4ng! S\u1EB5n s\xE0ng thu th\u1EADp telemetry.");
+      logger2.info("Werci SDK initialized. Ready to collect telemetry.");
       return true;
     }, false);
   }
-  /** apiKey, hoặc token trong header Authorization: Bearer <key> nếu người dùng cấu hình theo cách đó. */
+  /** apiKey, or the token of an "Authorization: Bearer <key>" header when configured that way. */
   resolveIngestKey() {
     if (this.config?.apiKey) return this.config.apiKey;
     const auth = this.config?.headers?.Authorization || this.config?.headers?.authorization || "";
     return auth.replace(/^Bearer\s+/i, "").trim();
   }
   /**
-   * Thiết lập ngữ cảnh người dùng đang đăng nhập
+   * Set the signed-in user
    */
   setUser(user) {
     safeExecute(() => {
       this.userContext = { ...this.userContext, ...user };
-      logger2.debug("C\u1EADp nh\u1EADt User Context:", this.userContext);
+      logger2.debug("User context updated:", this.userContext);
     }, void 0);
   }
   /**
-   * Xóa thông tin người dùng khi đăng xuất
+   * Clear the user on sign-out
    */
   clearUser() {
     safeExecute(() => {
       this.userContext = {};
-      logger2.debug("\u0110\xE3 x\xF3a User Context");
+      logger2.debug("User context cleared");
     }, void 0);
   }
   /**
-   * Chủ động bắt và ghi nhận một ngoại lệ
+   * Report a handled exception
    */
   captureException(error, extraAttributes = {}) {
     safeExecute(() => {
@@ -28302,12 +28302,12 @@ var WerciClient = class _WerciClient {
         type: errorName,
         message: errorMessage
       });
-      logger2.debug("\u0110\xE3 ghi nh\u1EADn ngo\u1EA1i l\u1EC7 th\u1EE7 c\xF4ng:", attributes[ATTR_EXCEPTION_MESSAGE2]);
+      logger2.debug("Captured a handled exception:", attributes[ATTR_EXCEPTION_MESSAGE2]);
     }, void 0);
   }
   /**
-   * Bắt và gửi ngay lập tức một Trace Span khi ứng dụng bị crash nghiêm trọng (Fatal Crash)
-   * Tạo một Trace Span gửi về /v1/traces và một Log Record gửi về /v1/logs, đồng thời flush tức thì.
+   * Report a fatal crash at once:
+   * an error span to /v1/traces and a log record to /v1/logs, then flush.
    */
   async captureCrash(error, attributes = {}) {
     return safeAsync(async () => {
@@ -28373,7 +28373,7 @@ var WerciClient = class _WerciClient {
           ...attributes
         }
       });
-      logger2.error(`[Werci Crash Monitor] \u0110\xE3 ghi nh\u1EADn Crash: ${crashId} - ${errorMessage}`);
+      logger2.error(`[Werci Crash Monitor] Crash captured: ${crashId} - ${errorMessage}`);
       this.sessionReplayManager?.triggerErrorCapture({
         type: errorName,
         message: errorMessage,
@@ -28384,7 +28384,7 @@ var WerciClient = class _WerciClient {
     }, { traceId: "", spanId: "" });
   }
   /**
-   * Ghi nhận một mẩu hành vi (Breadcrumb)
+   * Record a breadcrumb
    */
   addBreadcrumb(breadcrumb) {
     safeExecute(() => {
@@ -28401,11 +28401,11 @@ var WerciClient = class _WerciClient {
           ...breadcrumb.data || {}
         }
       });
-      logger2.debug("\u0110\xE3 ghi nh\u1EADn Breadcrumb:", breadcrumb.message);
+      logger2.debug("Breadcrumb recorded:", breadcrumb.message);
     }, void 0);
   }
   /**
-   * Tạo một Trace Span thủ công để đo lường thời gian và vết xử lý của tác vụ client
+   * Run a function inside a span, to time a client task
    */
   async trace(name, fn, attributes = {}) {
     const tracer = trace.getTracer(this.config?.serviceName || "werci-client", this.config?.serviceVersion || "1.0.0");
@@ -28436,7 +28436,7 @@ var WerciClient = class _WerciClient {
     });
   }
   /**
-   * Khởi tạo một Span độc lập (cần tự gọi span.end())
+   * Start a standalone span (call span.end() yourself)
    */
   startSpan(name, attributes = {}) {
     try {
@@ -28456,12 +28456,12 @@ var WerciClient = class _WerciClient {
       };
       return span;
     } catch (err) {
-      logger2.warn("[Werci] Kh\xF4ng th\u1EC3 kh\u1EDFi t\u1EA1o span:", err);
+      logger2.warn("[Werci] Could not start the span:", err);
       return trace.getTracer("werci-fallback").startSpan(name);
     }
   }
   /**
-   * Lấy mã Trace ID và Span ID hiện tại (hữu ích khi muốn hiển thị mã tra cứu cho người dùng)
+   * Get the current trace ID and span ID (e.g. to show users a reference code)
    */
   getTraceContext() {
     return safeExecute(() => {
@@ -28477,7 +28477,7 @@ var WerciClient = class _WerciClient {
     }, {});
   }
   /**
-   * Thiết lập nhãn ngữ cảnh nghiệp vụ W3C Baggage (Tự động truyền sang mọi Microservices backend)
+   * Set a W3C Baggage entry (propagated to backend services)
    */
   setBaggage(key, value) {
     safeExecute(() => {
@@ -28485,11 +28485,11 @@ var WerciClient = class _WerciClient {
       const updatedBaggage = currentBaggage.setEntry(key, { value });
       context.with(propagation.setBaggage(context.active(), updatedBaggage), () => {
       });
-      logger2.debug(`[Werci Baggage] \u0110\xE3 \u0111\u1EB7t nh\xE3n W3C: ${key}=${value}`);
+      logger2.debug(`[Werci Baggage] W3C baggage set: ${key}=${value}`);
     }, void 0);
   }
   /**
-   * Lấy giá trị nhãn W3C Baggage
+   * Get a W3C Baggage entry
    */
   getBaggage(key) {
     return safeExecute(() => {
@@ -28498,7 +28498,7 @@ var WerciClient = class _WerciClient {
     }, void 0);
   }
   /**
-   * Lấy OpenTelemetry Meter để tự tạo các instruments định lượng tùy biến
+   * Get the OpenTelemetry Meter to create custom instruments
    */
   getMeter(name = "werci-custom") {
     if (this.meterProvider) {
@@ -28507,7 +28507,7 @@ var WerciClient = class _WerciClient {
     return this.meter;
   }
   /**
-   * Lấy hoặc tạo mới một Counter instrument
+   * Get or create a counter instrument
    */
   getCounter(name, description, unit) {
     if (!this.meter) return null;
@@ -28522,7 +28522,7 @@ var WerciClient = class _WerciClient {
     return counter;
   }
   /**
-   * Lấy hoặc tạo mới một Histogram instrument
+   * Get or create a histogram instrument
    */
   getHistogram(name, description, unit) {
     if (!this.meter) return null;
@@ -28537,13 +28537,13 @@ var WerciClient = class _WerciClient {
     return histogram;
   }
   /**
-   * Ghi nhận một chỉ số định lượng thời gian thực (Histogram Metric) gửi trực tiếp về /v1/metrics
+   * Record a histogram value, sent to /v1/metrics
    */
   recordMetric(name, value, unit = "ms", attributes = {}) {
     safeExecute(() => {
       const histogram = this.getHistogram(name, void 0, unit);
       if (!histogram) {
-        logger2.warn("[Werci] Meter ch\u01B0a s\u1EB5n s\xE0ng \u0111\u1EC3 ghi histogram metric:", name);
+        logger2.warn("[Werci] Meter not ready to record the histogram metric:", name);
         return;
       }
       const metricAttrs = {
@@ -28558,13 +28558,13 @@ var WerciClient = class _WerciClient {
     }, void 0);
   }
   /**
-   * Tăng một bộ đếm chỉ số (Counter Metric) gửi trực tiếp về /v1/metrics
+   * Increment a counter, sent to /v1/metrics
    */
   incrementCounter(name, delta = 1, attributes = {}) {
     safeExecute(() => {
       const counter = this.getCounter(name);
       if (!counter) {
-        logger2.warn("[Werci] Meter ch\u01B0a s\u1EB5n s\xE0ng \u0111\u1EC3 ghi counter metric:", name);
+        logger2.warn("[Werci] Meter not ready to record the counter metric:", name);
         return;
       }
       const metricAttrs = {
@@ -28579,7 +28579,7 @@ var WerciClient = class _WerciClient {
     }, void 0);
   }
   /**
-   * 1. Đo lường và gửi chỉ số CPU / RAM tiêu thụ về /v1/metrics
+   * 1. Measure memory and device data, sent to /v1/metrics
    */
   recordMemoryMetrics() {
     return safeExecute(() => {
@@ -28606,7 +28606,7 @@ var WerciClient = class _WerciClient {
         this.recordMetric("browser.memory.heap_usage_percent", percentUsed, "%", {
           "memory.heap_type": "js"
         });
-        logger2.info(`[Werci Metric \u2794 /v1/metrics] B\u1ED9 nh\u1EDB RAM JS Heap: ${usedHeapMb} MB / ${totalHeapMb} MB (${percentUsed}%)`);
+        logger2.info(`[Werci Metric \u2794 /v1/metrics] JS heap memory: ${usedHeapMb} MB / ${totalHeapMb} MB (${percentUsed}%)`);
         return {
           usedJSHeapSize: used,
           totalJSHeapSize: total,
@@ -28625,7 +28625,7 @@ var WerciClient = class _WerciClient {
     }, { usedHeapMb: 0, totalHeapMb: 0, percentUsed: 0 });
   }
   /**
-   * Đo lường và ghi nhận chỉ số CPU / Độ trễ tắc nghẽn Main-thread về /v1/metrics
+   * Record CPU blocking time on the main thread, sent to /v1/metrics
    */
   recordCpuMetrics(blockingDurationMs = 0) {
     safeExecute(() => {
@@ -28637,11 +28637,11 @@ var WerciClient = class _WerciClient {
           "threshold": ">50ms"
         });
       }
-      logger2.info(`[Werci Metric \u2794 /v1/metrics] T\xE1c v\u1EE5 CPU Blocking: ${blockingDurationMs} ms`);
+      logger2.info(`[Werci Metric \u2794 /v1/metrics] CPU blocking task: ${blockingDurationMs} ms`);
     }, void 0);
   }
   /**
-   * 2. Đo lường và ghi nhận số lượng request / giây (Throughput / Request Rate) về /v1/metrics
+   * 2. Record requests per second (throughput), sent to /v1/metrics
    */
   recordRequestRate(requestsCount, durationSeconds, attributes = {}) {
     return safeExecute(() => {
@@ -28649,12 +28649,12 @@ var WerciClient = class _WerciClient {
       const rps = Math.round(requestsCount / validDuration * 100) / 100;
       this.incrementCounter("http.client.requests_total", requestsCount, attributes);
       this.recordMetric("http.client.requests_per_second", rps, "1/s", attributes);
-      logger2.info(`[Werci Metric \u2794 /v1/metrics] T\u1EA7n su\u1EA5t request: ${rps} req/s (${requestsCount} requests / ${validDuration.toFixed(2)}s)`);
+      logger2.info(`[Werci Metric \u2794 /v1/metrics] Request rate: ${rps} req/s (${requestsCount} requests / ${validDuration.toFixed(2)}s)`);
       return rps;
     }, 0);
   }
   /**
-   * 3. Đo lường và ghi nhận tỷ lệ lỗi 500 (HTTP 500 Error Rate) về /v1/metrics
+   * 3. Record the HTTP 5xx error rate, sent to /v1/metrics
    */
   recordErrorRate(errorCount, totalCount, attributes = {}) {
     return safeExecute(() => {
@@ -28668,12 +28668,12 @@ var WerciClient = class _WerciClient {
         "error_type": "server_error",
         ...attributes
       });
-      logger2.info(`[Werci Metric \u2794 /v1/metrics] T\u1EF7 l\u1EC7 l\u1ED7i 500: ${errorRatePercent}% (${errorCount}/${validTotal} requests)`);
+      logger2.info(`[Werci Metric \u2794 /v1/metrics] 5xx error rate: ${errorRatePercent}% (${errorCount}/${validTotal} requests)`);
       return errorRatePercent;
     }, 0);
   }
   /**
-   * 4. Đo lường chi tiết thời gian tải trang (Navigation Timing & TTFB) về /v1/metrics
+   * 4. Page load timing (Navigation Timing and TTFB), sent to /v1/metrics
    */
   recordPageLoadMetrics() {
     return safeExecute(() => {
@@ -28712,24 +28712,24 @@ var WerciClient = class _WerciClient {
       this.recordMetric("page.load.dns_time", dnsTime, "ms");
       this.recordMetric("page.load.tcp_time", tcpTime, "ms");
       this.recordMetric("page.load.dom_content_loaded", domContentLoaded, "ms");
-      logger2.info(`[Werci Metric \u2794 /v1/metrics] Th\u1EDDi gian t\u1EA3i trang: Total=${pageLoadTime}ms, TTFB=${ttfb}ms, DOMContentLoaded=${domContentLoaded}ms`);
+      logger2.info(`[Werci Metric \u2794 /v1/metrics] Page load time: Total=${pageLoadTime}ms, TTFB=${ttfb}ms, DOMContentLoaded=${domContentLoaded}ms`);
       return metricsResult;
     }, {});
   }
   /**
-   * Lấy thông tin môi trường mạng (4G/3G/Wifi), bộ nhớ RAM và thiết bị hiện tại
+   * Get the network (4G/3G/Wi-Fi), memory and device information
    */
   getDeviceContext() {
     return getDeviceAndNetworkContext();
   }
   /**
-   * Lấy số lượng bản ghi đang xếp hàng trong bộ đệm ngoại tuyến (Offline Buffer)
+   * Get the number of records queued in the offline buffer
    */
   getOfflineQueueLength() {
     return this.offlineQueue ? this.offlineQueue.getQueueLength() : 0;
   }
   /**
-   * Đẩy ngay lập tức toàn bộ log, trace và metrics đang đọng trong bộ nhớ đệm về server
+   * Send every buffered log, trace and metric to the server now
    */
   async flush() {
     await safeAsync(async () => {
@@ -28753,7 +28753,7 @@ var WerciClient = class _WerciClient {
     }, void 0);
   }
   /**
-   * Tắt SDK an toàn
+   * Shut down the SDK
    */
   async shutdown() {
     await safeAsync(async () => {
@@ -28778,17 +28778,17 @@ var WerciClient = class _WerciClient {
       this.counters.clear();
       this.histograms.clear();
       this.isInitialized = false;
-      logger2.info("Werci SDK \u0111\xE3 t\u1EAFt ho\xE0n to\xE0n.");
+      logger2.info("Werci SDK shut down.");
     }, void 0);
   }
   /**
-   * Xuất session replay ra file JSON và tự động tải về máy tính người dùng
+   * Export the session replay as a JSON file and download it
    */
   downloadReplay(filename) {
     this.sessionReplayManager?.downloadReplay(filename);
   }
   /**
-   * Xuất dữ liệu chuỗi JSON và metadata của session replay
+   * Export the session replay as a JSON string with its metadata
    */
   exportReplay() {
     if (!this.sessionReplayManager) {
@@ -28797,25 +28797,25 @@ var WerciClient = class _WerciClient {
     return this.sessionReplayManager.exportReplay();
   }
   /**
-   * Lấy danh sách sự kiện rrweb thô từ bộ nhớ
+   * Get the raw rrweb events in memory
    */
   getReplayEvents() {
     return this.sessionReplayManager?.getReplayEvents() || [];
   }
   /**
-   * Bắt đầu ghi hình session replay thủ công
+   * Start recording the session replay manually
    */
   startReplay() {
     this.sessionReplayManager?.start();
   }
   /**
-   * Dừng ghi hình session replay
+   * Stop recording the session replay
    */
   stopReplay() {
     this.sessionReplayManager?.stop();
   }
   /**
-   * Lắng nghe sự kiện visibilitychange và pagehide để flush dữ liệu trước khi thoát trang
+   * Flush on visibilitychange and pagehide, before the page is left
    */
   setupPageUnloadHandlers() {
     if (typeof document === "undefined" || typeof window === "undefined") return;
@@ -28836,131 +28836,131 @@ var WerciClient = class _WerciClient {
 var client = WerciClient.getInstance();
 var Werci = {
   /**
-   * OTLP Trace Exporter Protobuf chuẩn cho Werci Backend (/v1/traces)
+   * OTLP Protobuf trace exporter for the Werci backend (/v1/traces)
    */
   OTLPTraceExporter: OTLPTraceExporter2,
   /**
-   * OTLP Log Exporter Protobuf chuẩn cho Werci Backend (/v1/logs)
+   * OTLP Protobuf log exporter for the Werci backend (/v1/logs)
    */
   OTLPLogExporter: OTLPLogExporter2,
   /**
-   * OTLP Metric Exporter Protobuf chuẩn cho Werci Backend (/v1/metrics)
+   * OTLP Protobuf metric exporter for the Werci backend (/v1/metrics)
    */
   OTLPMetricExporter: OTLPMetricExporter2,
   /**
-   * Lấy OpenTelemetry Meter để khởi tạo custom instruments
+   * Get the OpenTelemetry Meter to create custom instruments
    */
   getMeter: (name) => client.getMeter(name),
   /**
-   * Bật/tắt chế độ debug log ra console
+   * Turn debug logging to the console on or off
    */
   setDebugMode: (enabled) => setDebugMode(enabled),
   /**
-   * Khởi tạo Werci Web SDK
+   * Initialize the Werci Web SDK
    */
   init: (config) => client.init(config),
   /**
-   * Đặt thông tin người dùng đang đăng nhập
+   * Set the signed-in user
    */
   setUser: (user) => client.setUser(user),
   /**
-   * Xóa thông tin người dùng khi đăng xuất
+   * Clear the user on sign-out
    */
   clearUser: () => client.clearUser(),
   /**
-   * Bắt và gửi lỗi thủ công
+   * Report a handled error
    */
   captureException: (error, extraAttributes) => client.captureException(error, extraAttributes),
   /**
-   * Bắt sự cố sập ứng dụng (Fatal Crash), tạo Trace Span lỗi gửi về /v1/traces và flush ngay lập tức
+   * Report a fatal crash: creates an error span sent to /v1/traces and flushes at once
    */
   captureCrash: (error, attributes) => client.captureCrash(error, attributes),
   /**
-   * Thêm một vết hành động của người dùng (Breadcrumb)
+   * Add a breadcrumb (one step of the user's actions)
    */
   addBreadcrumb: (breadcrumb) => client.addBreadcrumb(breadcrumb),
   /**
-   * Tạo một Trace Span thủ công để theo dõi tác vụ
+   * Run a function inside a span, to time it
    */
   trace: (name, fn, attributes) => client.trace(name, fn, attributes),
   /**
-   * Bắt đầu một Span độc lập
+   * Start a standalone span
    */
   startSpan: (name, attributes) => client.startSpan(name, attributes),
   /**
-   * Lấy Trace ID và Span ID hiện tại
+   * Get the current trace ID and span ID
    */
   getTraceContext: () => client.getTraceContext(),
   /**
-   * Thiết lập nhãn nghiệp vụ W3C Baggage (truyền xuyên suốt backend)
+   * Set a W3C Baggage entry (propagated to the backend)
    */
   setBaggage: (key, value) => client.setBaggage(key, value),
   /**
-   * Lấy nhãn W3C Baggage
+   * Get a W3C Baggage entry
    */
   getBaggage: (key) => client.getBaggage(key),
   /**
-   * Ghi nhận chỉ số định lượng (Metrics gửi về /v1/metrics)
+   * Record a metric value (sent to /v1/metrics)
    */
   recordMetric: (name, value, unit, attributes) => client.recordMetric(name, value, unit, attributes),
   /**
-   * Tăng bộ đếm Counter Metric (gửi về /v1/metrics)
+   * Increment a counter metric (sent to /v1/metrics)
    */
   incrementCounter: (name, delta, attributes) => client.incrementCounter(name, delta, attributes),
   /**
-   * Đo lường và gửi chỉ số RAM JS Heap & thiết bị về /v1/metrics
+   * Measure JS heap memory and device data, sent to /v1/metrics
    */
   recordMemoryMetrics: () => client.recordMemoryMetrics(),
   /**
-   * Đo lường và gửi chỉ số CPU Blocking Time về /v1/metrics
+   * Measure CPU blocking time, sent to /v1/metrics
    */
   recordCpuMetrics: (blockingDurationMs) => client.recordCpuMetrics(blockingDurationMs),
   /**
-   * Đo lường và gửi số lượng request / giây (Throughput) về /v1/metrics
+   * Measure requests per second (throughput), sent to /v1/metrics
    */
   recordRequestRate: (requestsCount, durationSeconds, attributes) => client.recordRequestRate(requestsCount, durationSeconds, attributes),
   /**
-   * Đo lường và gửi tỷ lệ lỗi HTTP 500 về /v1/metrics
+   * Measure the HTTP 5xx error rate, sent to /v1/metrics
    */
   recordErrorRate: (errorCount, totalCount, attributes) => client.recordErrorRate(errorCount, totalCount, attributes),
   /**
-   * Đo lường và gửi chi tiết thời gian tải trang (Navigation Timing & TTFB) về /v1/metrics
+   * Measure page load timing (Navigation Timing and TTFB), sent to /v1/metrics
    */
   recordPageLoadMetrics: () => client.recordPageLoadMetrics(),
   /**
-   * Lấy thông số môi trường mạng, RAM, CPU
+   * Get network, memory and CPU information
    */
   getDeviceContext: () => client.getDeviceContext(),
   /**
-   * Xuất session replay ra file JSON và tự động tải về máy tính người dùng
+   * Export the session replay as a JSON file and download it
    */
   downloadReplay: (filename) => client.downloadReplay(filename),
   /**
-   * Xuất dữ liệu chuỗi JSON và metadata của session replay
+   * Export the session replay as a JSON string with its metadata
    */
   exportReplay: () => client.exportReplay(),
   /**
-   * Lấy danh sách events rrweb thô trong bộ đệm
+   * Get the raw rrweb events in the buffer
    */
   getReplayEvents: () => client.getReplayEvents(),
   /**
-   * Bắt đầu ghi hình replay thủ công
+   * Start recording the replay manually
    */
   startReplay: () => client.startReplay(),
   /**
-   * Dừng ghi hình replay
+   * Stop recording the replay
    */
   stopReplay: () => client.stopReplay(),
   /**
-   * Lấy số lượng bản ghi trong bộ đệm ngoại tuyến
+   * Get the number of records in the offline buffer
    */
   getOfflineQueueLength: () => client.getOfflineQueueLength(),
   /**
-   * Đẩy ngay lập tức toàn bộ dữ liệu đang xếp hàng trong buffer
+   * Send everything queued in the buffer now
    */
   flush: () => client.flush(),
   /**
-   * Tắt SDK
+   * Shut down the SDK
    */
   shutdown: () => client.shutdown()
 };
