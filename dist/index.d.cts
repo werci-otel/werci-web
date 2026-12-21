@@ -285,7 +285,7 @@ interface WerciConfig {
      */
     serviceVersion?: string;
     /**
-     * Deployment environment (production, staging, development)
+     * Deployment environment: production, staging, debug (default: 'production')
      */
     environment?: string;
     /**

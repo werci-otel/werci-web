@@ -12298,12 +12298,53 @@ var OTLPMetricExporter2 = class extends OTLPMetricExporterBase {
   }
 };
 
+// src/utils/logger.ts
+var isDebugEnabled = false;
+function setDebugMode(enabled) {
+  isDebugEnabled = enabled;
+}
+var logger2 = {
+  debug: (...args) => {
+    if (isDebugEnabled && typeof console !== "undefined") {
+      console.debug("[Werci Debug]", ...args);
+    }
+  },
+  info: (...args) => {
+    if (isDebugEnabled && typeof console !== "undefined") {
+      console.info("[Werci Info]", ...args);
+    }
+  },
+  warn: (...args) => {
+    if (typeof console !== "undefined") {
+      console.warn("[Werci Warning]", ...args);
+    }
+  },
+  error: (...args) => {
+    if (typeof console !== "undefined") {
+      console.error("[Werci Error]", ...args);
+    }
+  }
+};
+
 // src/core/config.ts
-var WERCI_INGEST_ENDPOINT = "https://staging-ingest.werci.com";
-var WERCI_TRACES_URL = "https://staging-ingest.werci.com/v1/traces";
-var WERCI_LOGS_URL = "https://staging-ingest.werci.com/v1/logs";
-var WERCI_METRICS_URL = "https://staging-ingest.werci.com/v1/metrics";
-var WERCI_REPLAYS_URL = "https://staging-ingest.werci.com/v1/replays";
+var WERCI_INGEST_ENDPOINT = "https://ingest.werci.com";
+var WERCI_STAGING_INGEST_ENDPOINT = "https://staging-ingest.werci.com";
+function resolveIngestEndpoint(rawEndpoint) {
+  const value = rawEndpoint?.trim();
+  if (!value) return WERCI_INGEST_ENDPOINT;
+  try {
+    const { origin, protocol, hostname } = new URL(value);
+    if (origin === WERCI_INGEST_ENDPOINT || origin === WERCI_STAGING_INGEST_ENDPOINT) return origin;
+    const isLocal = hostname === "localhost" || hostname === "127.0.0.1";
+    if (isLocal && (protocol === "http:" || protocol === "https:")) return origin;
+  } catch {
+  }
+  logger2.warn(`Ignoring the unknown ingest endpoint "${value}", using ${WERCI_INGEST_ENDPOINT}.`);
+  return WERCI_INGEST_ENDPOINT;
+}
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 function getServiceVersionWarnings(rawVersion) {
   const warnings = [];
   if (!rawVersion || !rawVersion.trim()) {
@@ -12323,14 +12364,13 @@ function normalizeConfig(config) {
   if (!config.apiKey && !config.headers?.Authorization) {
     throw new Error('[Werci SDK] "apiKey" (or an Authorization header) is required.');
   }
-  const endpoint = WERCI_INGEST_ENDPOINT;
+  const endpoint = resolveIngestEndpoint(config.endpoint);
   const resolvedIgnoreUrls = [
-    /^https:\/\/staging-ingest\.werci\.com\/v1\/(logs|traces|metrics)(\/.*)?$/,
     /\/v1\/logs$/,
     /\/v1\/traces$/,
     /\/v1\/metrics$/,
     /\/v1\/replays(\?|$)/,
-    /staging-ingest\.werci\.com/,
+    new RegExp(`^${escapeRegExp(endpoint)}(/|$)`),
     ...config.ignoreUrls || []
   ];
   return {
@@ -12340,7 +12380,7 @@ function normalizeConfig(config) {
     protocol: config.protocol || "proto",
     serviceName: config.serviceName || "werci-web-app",
     serviceVersion: config.serviceVersion?.trim() ? config.serviceVersion : "1.0.0",
-    environment: config.environment || "staging",
+    environment: config.environment || "production",
     sampleRate: typeof config.sampleRate === "number" ? Math.max(0, Math.min(1, config.sampleRate)) : 1,
     batchDelayMillis: config.batchDelayMillis ?? 2e3,
     redactPii: config.redactPii !== false,
@@ -14898,34 +14938,6 @@ function getDeviceAndNetworkContext() {
     };
   }, {});
 }
-
-// src/utils/logger.ts
-var isDebugEnabled = false;
-function setDebugMode(enabled) {
-  isDebugEnabled = enabled;
-}
-var logger2 = {
-  debug: (...args) => {
-    if (isDebugEnabled && typeof console !== "undefined") {
-      console.debug("[Werci Debug]", ...args);
-    }
-  },
-  info: (...args) => {
-    if (isDebugEnabled && typeof console !== "undefined") {
-      console.info("[Werci Info]", ...args);
-    }
-  },
-  warn: (...args) => {
-    if (typeof console !== "undefined") {
-      console.warn("[Werci Warning]", ...args);
-    }
-  },
-  error: (...args) => {
-    if (typeof console !== "undefined") {
-      console.error("[Werci Error]", ...args);
-    }
-  }
-};
 
 // src/core/offline.ts
 var OFFLINE_STORAGE_KEY = "werci_offline_telemetry_queue";
@@ -28139,7 +28151,7 @@ var WerciClient = class _WerciClient {
           logger2.warn(warning);
         }
       }
-      logger2.info("Initializing Werci SDK with the fixed endpoint:", WERCI_TRACES_URL);
+      logger2.info("Initializing Werci SDK with the ingest endpoint:", this.config.endpoint);
       this.sessionManager = new WerciSessionManager();
       await this.sessionManager.start();
       const logProcessors = [];
@@ -28156,9 +28168,9 @@ var WerciClient = class _WerciClient {
         ...this.config.headers || {}
       };
       const protocol = this.config.protocol || "proto";
-      const tracesUrl = WERCI_TRACES_URL;
-      const logsUrl = WERCI_LOGS_URL;
-      const metricsUrl = WERCI_METRICS_URL;
+      const tracesUrl = `${this.config.endpoint}/v1/traces`;
+      const logsUrl = `${this.config.endpoint}/v1/logs`;
+      const metricsUrl = `${this.config.endpoint}/v1/metrics`;
       this.traceExporter = protocol === "http" ? new OTLPTraceExporter({ url: tracesUrl, headers: authHeaders }) : new OTLPTraceExporter2({ url: tracesUrl, headers: authHeaders });
       this.logExporter = protocol === "http" ? new OTLPLogExporter({ url: logsUrl, headers: authHeaders }) : new OTLPLogExporter2({ url: logsUrl, headers: authHeaders });
       this.metricExporter = protocol === "http" ? new OTLPMetricExporter({ url: metricsUrl, headers: authHeaders }) : new OTLPMetricExporter2({ url: metricsUrl, headers: authHeaders });
@@ -28221,7 +28233,7 @@ var WerciClient = class _WerciClient {
           autoDownloadOnError: this.config.replayAutoDownloadOnError,
           maskAllInputs: this.config.replayMaskAllInputs,
           // Replay uses the same ingest key: apiKey (or the token in the Authorization header)
-          upload: { url: WERCI_REPLAYS_URL, ingestKey: this.resolveIngestKey() },
+          upload: { url: `${this.config.endpoint}/v1/replays`, ingestKey: this.resolveIngestKey() },
           // Same masking rules as logs (redactPii, customRedactRules), plus the secret rules always on for replay
           redactEvent: createReplayRedactor(this.config.customRedactRules, this.config.redactPii),
           console: {
@@ -28552,8 +28564,8 @@ var WerciClient = class _WerciClient {
       }
       const metricAttrs = {
         "service.name": this.config?.serviceName || "werci-web-app",
-        "environment": this.config?.environment || "staging",
-        [ATTR_DEPLOYMENT_ENVIRONMENT]: this.config?.environment || "staging",
+        "environment": this.config?.environment || "production",
+        [ATTR_DEPLOYMENT_ENVIRONMENT]: this.config?.environment || "production",
         ...this.userContext.id ? { "user.id": this.userContext.id } : {},
         ...attributes
       };
@@ -28573,8 +28585,8 @@ var WerciClient = class _WerciClient {
       }
       const metricAttrs = {
         "service.name": this.config?.serviceName || "werci-web-app",
-        "environment": this.config?.environment || "staging",
-        [ATTR_DEPLOYMENT_ENVIRONMENT]: this.config?.environment || "staging",
+        "environment": this.config?.environment || "production",
+        [ATTR_DEPLOYMENT_ENVIRONMENT]: this.config?.environment || "production",
         ...this.userContext.id ? { "user.id": this.userContext.id } : {},
         ...attributes
       };

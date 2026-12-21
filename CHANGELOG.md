@@ -3,6 +3,12 @@
 Each version is a tag of this repo. The compiled files of a version are in `dist/` at its tag, and attached to its
 GitHub release.
 
+## 0.4.0 (2026-12-21)
+
+- **Breaking:** telemetry is now sent to Werci's production service, `https://ingest.werci.com`. Earlier versions sent
+  it to a pre-release service. When you upgrade, use the ingest key of a project on https://dashboard.werci.com.
+- `environment` defaults to `production` when it is not set. It is only a label on your data.
+
 ## 0.3.1 (2026-12-07)
 
 - The SDK's console logs, warnings and error messages, and the type descriptions in `index.d.ts`, are now in
